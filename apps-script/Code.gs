@@ -1,0 +1,228 @@
+/**
+ * Ma bibliothèque v4 : le Google Sheet sert de base de données à l'appli web.
+ * Ce script ne fait plus que lire et écrire dans l'onglet « Livres », protégé par une clé secrète.
+ *
+ * Installation : voir INSTALLATION-v4.md. En bref :
+ *   1. Coller ce fichier à la place de Code.gs, enregistrer.
+ *   2. Exécuter creerCle (une fois).
+ *   3. Déployer > Nouveau déploiement > Application Web, exécuter en tant que « Moi », accès « Tout le monde ».
+ *   4. Exécuter lienDeConnexion et ouvrir le lien affiché dans le journal, sur l'iPhone.
+ */
+
+const SHEET = 'Livres';
+// Les 14 premières colonnes sont celles de la v3 (inchangées) ; la v4 ajoute les suivantes.
+const COLS = ['id', 'titre', 'tome', 'auteur', 'type', 'lieu', 'statut', 'couverture', 'ajoute_le', 'note', 'isbn', 'verifie', 'lecture', 'etoiles',
+  'lectures', 'phrase', 'achat', 'modifie_le'];
+const SITE = 'https://benjaminroyermuller.github.io/Biblioth-que-/';
+
+/* ---------- API ---------- */
+
+function doGet(e) {
+  const p = (e && e.parameter) || {};
+  if (!p.k) return HtmlService.createHtmlOutput('<p style="font:16px system-ui;padding:24px">Ma bibliothèque v4 : ouvre l\'appli depuis ton écran d\'accueil.</p>');
+  return api_(p.k, p.a || 'data', p.args ? JSON.parse(p.args) : []);
+}
+
+function doPost(e) {
+  let body = {};
+  try { body = JSON.parse(e.postData.contents); } catch (err) { return json_({ ok: false, error: 'Requête illisible' }); }
+  return api_(body.k, body.a, body.args || []);
+}
+
+function api_(key, action, args) {
+  const real = PropertiesService.getScriptProperties().getProperty('API_KEY');
+  if (!real || key !== real) return json_({ ok: false, error: 'Clé refusée' });
+  const fns = { data: getData, add: addBook, update: updateBook, remove: deleteBook, restore: restoreBook,
+                search: searchCovers, isbn: lookupIsbn, ignore: ignoreSuggestion, batch: batch_ };
+  if (!fns[action]) return json_({ ok: false, error: 'Action inconnue : ' + action });
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(20000);
+    return json_({ ok: true, result: fns[action].apply(null, args) });
+  } catch (err) {
+    return json_({ ok: false, error: String(err && err.message || err) });
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
+  }
+}
+
+function json_(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/** Plusieurs modifications d'un coup (envoyées par l'appli après une coupure de réseau). */
+function batch_(ops) {
+  return (ops || []).map(op => {
+    try {
+      if (op.a === 'add') return addBook(op.args[0]);
+      if (op.a === 'update') return updateBook(op.args[0], op.args[1]);
+      if (op.a === 'remove') return deleteBook(op.args[0]);
+      if (op.a === 'restore') return restoreBook(op.args[0]);
+      return null;
+    } catch (e) { return { error: String(e.message || e) }; }
+  });
+}
+
+/* ---------- Installation ---------- */
+
+/** À exécuter une fois : crée la clé secrète. */
+function creerCle() {
+  const props = PropertiesService.getScriptProperties();
+  let k = props.getProperty('API_KEY');
+  if (!k) { k = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '').slice(0, 8); props.setProperty('API_KEY', k); }
+  sheet_();
+  Logger.log('Clé prête. Déploie maintenant l\'application Web (accès : Tout le monde), puis exécute lienDeConnexion.');
+}
+
+/** À exécuter après le déploiement : affiche le lien à ouvrir sur l'iPhone. */
+function lienDeConnexion() {
+  const k = PropertiesService.getScriptProperties().getProperty('API_KEY');
+  if (!k) throw new Error('Exécute d\'abord creerCle.');
+  const url = ScriptApp.getService().getUrl();
+  if (!url) throw new Error('Déploie d\'abord l\'application Web.');
+  const code = Utilities.base64EncodeWebSafe(url + '|' + k);
+  Logger.log('Ouvre ce lien sur ton iPhone (et sur ton ordinateur) :\n' + SITE + '#connexion=' + code +
+    '\n\nNe le partage avec personne : il donne accès à ta bibliothèque.');
+}
+
+/** Change la clé (si le lien a fuité). Il faudra rouvrir le nouveau lien sur chaque appareil. */
+function changerCle() {
+  PropertiesService.getScriptProperties().deleteProperty('API_KEY');
+  creerCle();
+  lienDeConnexion();
+}
+
+/* ---------- Données ---------- */
+
+function sheet_() {
+  const props = PropertiesService.getScriptProperties();
+  let id = props.getProperty('SHEET_ID'), ss;
+  if (id) ss = SpreadsheetApp.openById(id);
+  else { ss = SpreadsheetApp.getActiveSpreadsheet(); props.setProperty('SHEET_ID', ss.getId()); }
+  let sh = ss.getSheetByName(SHEET);
+  if (!sh) { sh = ss.insertSheet(SHEET); sh.setFrozenRows(1); }
+  const head = sh.getRange(1, 1, 1, COLS.length).getValues()[0];
+  if (head.join('|') !== COLS.join('|')) sh.getRange(1, 1, 1, COLS.length).setValues([COLS]).setFontWeight('bold');
+  return sh;
+}
+
+function now_() { return Utilities.formatDate(new Date(), 'Europe/Paris', "yyyy-MM-dd'T'HH:mm:ss"); }
+
+function rows_(sh) {
+  const n = sh.getLastRow() - 1;
+  return n < 1 ? [] : sh.getRange(2, 1, n, COLS.length).getValues();
+}
+
+function toBook_(r) {
+  const o = {};
+  COLS.forEach((c, i) => o[c] = r[i] instanceof Date ? Utilities.formatDate(r[i], 'Europe/Paris', 'yyyy-MM-dd') : String(r[i]));
+  return o;
+}
+
+function getBooks() {
+  return rows_(sheet_()).filter(r => r[0]).map(toBook_);
+}
+
+function getData() {
+  return { books: getBooks(), ignored: JSON.parse(PropertiesService.getScriptProperties().getProperty('IGNORED') || '[]'), at: now_() };
+}
+
+function clean_(k, v) {
+  v = v == null ? '' : String(v);
+  if (k === 'couverture') {
+    if (v.length > 49000) throw new Error('Photo trop lourde');
+    if (v && v !== 'aucune' && !/^(https:\/\/|data:image\/(jpeg|png|webp);base64,)/.test(v)) throw new Error('Couverture invalide');
+  }
+  return v.slice(0, 49500);
+}
+
+function addBook(b) {
+  const sh = sheet_();
+  const row = {};
+  COLS.forEach(c => row[c] = clean_(c, b[c]));
+  row.id = row.id || Utilities.getUuid().slice(0, 8);
+  row.type = row.type || 'BD';
+  row.statut = row.statut || 'possede';
+  row.ajoute_le = row.ajoute_le || Utilities.formatDate(new Date(), 'Europe/Paris', 'yyyy-MM-dd');
+  row.modifie_le = now_();
+  if (rows_(sh).some(r => String(r[0]) === row.id)) return updateBook(row.id, b);
+  sh.appendRow(COLS.map(c => row[c]));
+  return row;
+}
+
+function updateBook(id, fields) {
+  const sh = sheet_();
+  const rows = rows_(sh);
+  const i = rows.findIndex(r => String(r[0]) === String(id));
+  if (i < 0) throw new Error('Livre introuvable');
+  const r = rows[i].slice();
+  Object.keys(fields || {}).forEach(k => { const c = COLS.indexOf(k); if (c > 0) r[c] = clean_(k, fields[k]); });
+  r[COLS.indexOf('modifie_le')] = now_();
+  sh.getRange(i + 2, 1, 1, COLS.length).setValues([r]);
+  return toBook_(r);
+}
+
+/** Supprime un livre ; renvoie sa ligne pour pouvoir l'annuler. */
+function deleteBook(id) {
+  const sh = sheet_();
+  const rows = rows_(sh);
+  const i = rows.findIndex(r => String(r[0]) === String(id));
+  if (i < 0) return null;
+  const b = toBook_(rows[i]);
+  sh.deleteRow(i + 2);
+  return b;
+}
+
+function restoreBook(b) { return addBook(b); }
+
+function ignoreSuggestion(key) {
+  const props = PropertiesService.getScriptProperties();
+  const list = JSON.parse(props.getProperty('IGNORED') || '[]');
+  if (list.indexOf(key) < 0) list.push(key);
+  props.setProperty('IGNORED', JSON.stringify(list.slice(-300)));
+  return list;
+}
+
+/* ---------- Couvertures (secours si le téléphone n'arrive pas à chercher lui-même) ---------- */
+
+function fetchJson_(url) {
+  try {
+    const r = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+    return r.getResponseCode() === 200 ? JSON.parse(r.getContentText()) : null;
+  } catch (e) { return null; }
+}
+
+function searchCovers(query) {
+  query = String(query || '').trim();
+  if (!query) return [];
+  const out = [], seen = {};
+  const push = o => { if (o.couverture && !seen[o.couverture]) { seen[o.couverture] = 1; out.push(o); } };
+  const key = PropertiesService.getScriptProperties().getProperty('GOOGLE_BOOKS_KEY');
+  const isbn = query.replace(/[-\s]/g, ''), isIsbn = /^(\d{9}[\dXx]|\d{13})$/.test(isbn);
+  const g = fetchJson_('https://www.googleapis.com/books/v1/volumes?maxResults=20&printType=books&q=' +
+    encodeURIComponent(isIsbn ? 'isbn:' + isbn : query) + (key ? '&key=' + key : ''));
+  ((g && g.items) || []).forEach(it => {
+    const v = it.volumeInfo || {}, img = v.imageLinks && (v.imageLinks.thumbnail || v.imageLinks.smallThumbnail);
+    if (img) push({ titre: v.title + (v.subtitle ? ' : ' + v.subtitle : ''), auteur: (v.authors || []).join(', '),
+      couverture: img.replace('http:', 'https:').replace('&edge=curl', ''), isbn: isbnOf_(v), source: 'Google Books' });
+  });
+  const ol = fetchJson_('https://openlibrary.org/search.json?limit=15&fields=title,author_name,cover_i&' +
+    (isIsbn ? 'isbn=' + isbn : 'q=' + encodeURIComponent(query)));
+  ((ol && ol.docs) || []).forEach(d => {
+    if (d.cover_i) push({ titre: d.title, auteur: (d.author_name || []).join(', '),
+      couverture: 'https://covers.openlibrary.org/b/id/' + d.cover_i + '-M.jpg', isbn: '', source: 'Open Library' });
+  });
+  return out.slice(0, 24);
+}
+
+function isbnOf_(v) {
+  const ids = v.industryIdentifiers || [];
+  const x = ids.find(i => i.type === 'ISBN_13') || ids.find(i => i.type === 'ISBN_10');
+  return x ? x.identifier : '';
+}
+
+function lookupIsbn(isbn) {
+  isbn = String(isbn || '').replace(/[^0-9Xx]/g, '');
+  const res = searchCovers(isbn);
+  return { isbn: isbn, titre: res[0] ? res[0].titre : '', auteur: res[0] ? res[0].auteur : '', couvertures: res };
+}
