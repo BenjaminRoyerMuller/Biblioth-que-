@@ -18,6 +18,9 @@ const SHEET = 'Livres';
 const COLS = ['id', 'titre', 'tome', 'auteur', 'type', 'lieu', 'statut', 'couverture', 'ajoute_le', 'note', 'isbn', 'verifie', 'lecture', 'etoiles',
   'lectures', 'phrase', 'achat', 'modifie_le'];
 const SITE = 'https://benjaminroyermuller.github.io/Biblioth-que-/';
+// Adresse de l'application Web, celle qui finit par /exec (Déployer > Gérer les déploiements > URL de l'application Web).
+// Colle-la entre les guillemets si lienDeConnexion te le demande.
+const ADRESSE_APPLI = '';
 
 /* ---------- API ---------- */
 
@@ -89,8 +92,12 @@ function autoriserDrive() {
 function lienDeConnexion() {
   const k = PropertiesService.getScriptProperties().getProperty('API_KEY');
   if (!k) throw new Error('Exécute d\'abord creerCle.');
-  const url = ScriptApp.getService().getUrl();
-  if (!url) throw new Error('Déploie d\'abord l\'application Web.');
+  let url = String(ADRESSE_APPLI || '').trim() || ScriptApp.getService().getUrl() || '';
+  // Depuis l'éditeur, Google donne parfois l'adresse de test (/dev), que l'appli ne peut pas utiliser.
+  if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(url)) {
+    throw new Error('Il me faut l\'adresse qui finit par /exec. Va dans Déployer > Gérer les déploiements, copie l\'« URL de l\'application Web », ' +
+      'colle-la en haut de ce fichier entre les guillemets de ADRESSE_APPLI, enregistre, puis relance lienDeConnexion.');
+  }
   const code = Utilities.base64EncodeWebSafe(url + '|' + k);
   Logger.log('Ouvre ce lien sur ton iPhone (et sur ton ordinateur) :\n' + SITE + '#connexion=' + code +
     '\n\nNe le partage avec personne : il donne accès à ta bibliothèque.');

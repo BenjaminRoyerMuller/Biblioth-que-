@@ -10,8 +10,9 @@ Tes livres ne bougent pas : la v4 lit le même Google Sheet. L'ancienne appli co
 ## 2. Créer le lien pour l'appli
 1. **Déployer > Nouveau déploiement** (pas « Gérer les déploiements » : on garde l'ancien tel quel).
 2. Roue dentée > **Application Web**. Exécuter en tant que : **Moi**. Qui a accès : **Tout le monde**. **Déployer**.
-3. Choisis **lienDeConnexion** dans la liste, puis **▷ Exécuter**. Le journal affiche un lien qui commence par `https://benjaminroyermuller.github.io/…#connexion=`.
-4. Envoie-toi ce lien (Notes, mail à toi-même). Ne le partage avec personne : il donne accès à ta bibliothèque.
+3. Copie l'**URL de l'application Web** (elle finit par `/exec`) et colle-la en haut de Code.gs, entre les guillemets de `ADRESSE_APPLI`. Enregistre.
+4. Choisis **lienDeConnexion** dans la liste, puis **▷ Exécuter**. Le journal affiche un lien qui commence par `https://benjaminroyermuller.github.io/…#connexion=`.
+5. Envoie-toi ce lien (Notes, mail à toi-même). Ne le partage avec personne : il donne accès à ta bibliothèque.
 
 ## 3. Installer sur l'iPhone
 1. Ouvre le lien dans **Safari**. L'appli se connecte et affiche tes étagères.

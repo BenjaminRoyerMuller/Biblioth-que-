@@ -360,7 +360,7 @@ function readConnect(s) {
     const raw = atob(m[1].replace(/-/g, '+').replace(/_/g, '/'));
     const i = raw.lastIndexOf('|'); if (i < 0) return null;
     const url = raw.slice(0, i), key = raw.slice(i + 1);
-    return /^https:\/\/script\.google(usercontent)?\.com\//.test(url) && key ? { url, key } : null;
+    return /^https:\/\/script\.google(usercontent)?\.com\//.test(url) && !/\/dev$/.test(url) && key ? { url, key } : null;
   } catch (e) { return null; }
 }
 function connect(cfg) {
@@ -903,7 +903,7 @@ document.addEventListener('click', async e => {
     case 'lieu': S.lieu = v; store.set('lieu', v); return render();
     case 'month': { const [y, m] = S.ym.split('-').map(Number), d = new Date(y, m - 1 + +v, 1); S.ym = d.getFullYear() + '-' + pad(d.getMonth() + 1); return render(); }
     case 'past': return openPast();
-    case 'connect': { const c = readConnect($('#link').value); if (!c) { $('#wmsg').textContent = 'Ce lien ne ressemble pas à un lien de connexion.'; return; } return connect(c); }
+    case 'connect': { const c = readConnect($('#link').value); if (!c) { $('#wmsg').textContent = /connexion=/.test($('#link').value) ? 'Ce lien pointe vers l\'adresse de test (/dev). Mets à jour le script et relance lienDeConnexion.' : 'Ce lien ne ressemble pas à un lien de connexion.'; return; } return connect(c); }
     case 'close': return closeFiche();
     case 'flip': ficheBack = !ficheBack; $('.fiche .flip').classList.toggle('back', ficheBack); $('.fiche .fhint').textContent = ficheBack ? 'Touche pour revenir à la couverture' : 'Touche la couverture pour la retourner'; return;
     case 'start': { const rs = reads(b).filter(r => r.d || r.f || r.e !== 'lu' || reads(b).length > 1); rs.push({ d: today(), f: '', e: 'encours' }); return setReads(b, rs.length ? rs : [{ d: today(), f: '', e: 'encours' }], 'Bonne lecture !'); }
