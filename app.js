@@ -1,7 +1,7 @@
 /* Ma bibliothèque v4 — appli web, données dans le Google Sheet via Apps Script. */
 (() => {
 'use strict';
-const VERSION = '4.3.0';
+const VERSION = '4.4.0';
 
 /* ================= Outils ================= */
 const $ = s => document.querySelector(s);
@@ -63,7 +63,10 @@ const S = {
   srv: store.get('srv', ''),                  // version du script Google (vide = pas encore connue)
   lieuDefault: store.get('lieuDef', 'Strasbourg'),
   valise: store.get('valise', { dest: 'Levallois', ids: [] }),
-  vq: '', offline: store.get('offline', null)
+  vq: '', offline: store.get('offline', null),
+  // v4.4
+  view: store.get('view', 'covers'),         // étagère : 'covers' (couvertures) ou 'spines' (tranches)
+  vitK: 'all'                                 // filtre de la vitrine
 };
 const tints = store.get('tints', {});
 const byId = id => S.books.find(b => b.id === id);
@@ -292,21 +295,25 @@ const IC = {
   bag: '<svg viewBox="0 0 24 24"><rect x="4" y="7.5" width="16" height="12" rx="2"/><path d="M9 7.5V5.5a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 5.5v2M4 12.5h16"/></svg>',
   gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
   x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
-  chev: '<svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>'
+  chev: '<svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>',
+  covers: '<svg viewBox="0 0 24 24"><rect x="3.5" y="4" width="7" height="10" rx="1"/><rect x="13.5" y="4" width="7" height="10" rx="1"/><path d="M3 19h18"/></svg>',
+  spines: '<svg viewBox="0 0 24 24"><path d="M4.5 19V6M8 19V4M11.5 19V8M15 19V5"/><path d="M17.6 7.2 20.8 18.6"/><path d="M3 21h18"/></svg>',
+  camera: '<svg viewBox="0 0 24 24"><path d="M4 8h3l1.6-2.4h6.8L17 8h3v11H4z"/><circle cx="12" cy="13.2" r="3.4"/></svg>'
 };
 /* Ce que montre l'étagère : tout ce qui correspond à la recherche (envies comprises), sinon le lieu choisi. */
 function libList() {
   const q = norm(S.q);
-  if (q) return S.books.filter(b => norm([b.titre, b.auteur, b.tome, b.type, b.lieu, b.emplacement, b.edition, b.isbn, b.statut === 'wishlist' ? 'envie' : ''].join(' ')).includes(q));
+  if (q) return S.books.filter(b => norm([b.titre, b.auteur, b.tome, b.type, b.lieu, b.emplacement, b.edition, b.isbn, b.statut === 'wishlist' ? 'envie' : '', dedSearch(b)].join(' ')).includes(q));
   return owned().filter(b => S.lieu === 'Tous' || b.lieu === S.lieu);
 }
+const dedSearch = b => { const d = dedOf(b); return d ? 'dedicace dedicacee ' + (d.par || '') + ' ' + (d.ou || '') + ' ' + monthText(d.q) : ''; };
 const scriptOld = () => S.srv === 'old' && S.online;
 function renderLib() {
   const mine = owned();
   const reading = mine.filter(current).sort((a, b) => (current(b).d || '').localeCompare(current(a).d || ''));
   const counts = {}; mine.forEach(b => counts[b.lieu || '?'] = (counts[b.lieu || '?'] || 0) + 1);
   const q = norm(S.q), list = libList();
-  const lev = counts.Levallois || 0, bag = S.valise.ids.filter(byId).length;
+  const lev = counts.Levallois || 0, bag = S.valise.ids.filter(byId).length, vit = S.lieu === 'Vitrine';
   app.innerHTML = header('Bibliothèque', `<div class="hbtns"><button class="round" data-act="scanmenu" aria-label="Scanner des livres">${IC.scan}</button><button class="round${bag ? ' dot' : ''}" data-act="valise" aria-label="Valise${bag ? ', ' + bag + ' livres' : ''}">${IC.bag}${bag ? `<em>${bag}</em>` : ''}</button><button class="round" data-act="search" aria-label="Rechercher">${IC.search}</button></div>`) +
     `<p class="sub">${mine.length} livre${mine.length > 1 ? 's' : ''}${lev ? `, dont ${lev} à Levallois` : ''} <span id="sync" class="sync"></span></p>` +
     (S.searching ? `<div class="tools"><label class="search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" type="search" placeholder="Titre, auteur, série, étagère…" value="${esc(S.q)}" autocomplete="off" aria-label="Rechercher"></label><button class="btn alt" data-act="search">OK</button></div>` : '') +
@@ -317,8 +324,9 @@ function renderLib() {
       const r = current(b), n = r.d ? daysBetween(r.d, today()) : null;
       return `<div class="nowi">${bookHTML(b, { noRibbon: true })}<div style="flex:1;min-width:0;padding-bottom:4px"><span class="since">${n == null ? 'En cours' : n === 0 ? 'Commencé aujourd\'hui' : 'En cours depuis ' + n + ' jour' + (n > 1 ? 's' : '')}</span><b>${esc(b.titre)}${b.tome ? ', tome ' + esc(b.tome) : ''}</b><span class="au">${esc(b.auteur)}</span></div></div>`;
     }).join('')}</div>` : '') +
-    `<div class="places" role="tablist">${['Tous', ...lieux()].map(l => `<button data-act="lieu" data-v="${esc(l)}" class="${S.lieu === l ? 'on' : ''}">${esc(l)}<span>${l === 'Tous' ? mine.length : counts[l] || 0}</span></button>`).join('')}</div>
-      <div class="tools"><select id="sort" aria-label="Trier"><option value="titre">Tri par titre</option><option value="auteur">Tri par auteur</option>${new Set(S.books.map(b => b.ajoute_le)).size > 1 ? '<option value="ajout">Derniers ajoutés</option>' : ''}<option value="lu">Derniers lus</option></select></div></div>` +
+    `<div class="places" role="tablist">${['Tous', ...lieux()].map(l => `<button data-act="lieu" data-v="${esc(l)}" class="${S.lieu === l ? 'on' : ''}">${esc(l)}<span>${l === 'Tous' ? mine.length : counts[l] || 0}</span></button>`).join('')}<button data-act="lieu" data-v="Vitrine" class="vtab${vit ? ' on' : ''}">Vitrine<span>${vitrine().length}</span></button></div>
+      <div class="tools"${vit ? ' hidden' : ''}><select id="sort" aria-label="Trier"><option value="titre">Tri par titre</option><option value="auteur">Tri par auteur</option>${mine.some(b => b.emplacement) ? '<option value="emplacement">Par emplacement</option>' : ''}${new Set(S.books.map(b => b.ajoute_le)).size > 1 ? '<option value="ajout">Derniers ajoutés</option>' : ''}<option value="lu">Derniers lus</option></select>
+        <div class="vsw" role="group" aria-label="Affichage de l'étagère"><button data-act="view" data-v="covers" class="${S.view !== 'spines' ? 'on' : ''}" aria-label="Couvertures" aria-pressed="${S.view !== 'spines'}">${IC.covers}</button><button data-act="view" data-v="spines" class="${S.view === 'spines' ? 'on' : ''}" aria-label="Tranches" aria-pressed="${S.view === 'spines'}">${IC.spines}</button></div></div></div>` +
     `<p class="hint" id="qcount" style="margin-top:14px"${q ? '' : ' hidden'}>${countText(list)}</p>` +
     `<div id="shelf"></div>`;
   const sel = $('#sort'); if (sel) sel.value = sel.querySelector(`option[value="${S.sort}"]`) ? S.sort : 'titre';
@@ -341,18 +349,33 @@ function sorted(gs) {
 }
 function drawShelf(list, flat) {
   const el = $('#shelf'); if (!el) return;
+  if (!flat && S.lieu === 'Vitrine') return drawVitrine(el);
   if (!list.length) { el.innerHTML = `<div class="empty"><b>${S.q ? 'Rien trouvé' : 'Étagère vide'}</b>${S.q ? 'Essaie un autre mot, ou ajoute ce livre avec le bouton +.' : 'Ajoute un livre avec le bouton +.'}</div>`; return; }
   if (flat) { el.innerHTML = `<div class="grid">${list.map(b => bookHTML(b, { tag: b.statut === 'wishlist' ? 'Envie' : b.lieu && S.lieu !== 'Tous' && b.lieu !== S.lieu ? b.lieu : '' })).join('')}</div>`; return; }
-  const gs = sorted(groupsOf(list));
+  if (S.view === 'spines') return drawSpines(el, list);
   const w = Math.min(window.innerWidth, 1100) - 56, min = window.innerWidth >= 700 ? 112 : 66, gap = 14;
   const cols = Math.max(3, Math.floor((w + gap) / (min + gap)));
   let html = '<div class="shelf">';
-  for (let i = 0; i < gs.length; i += cols) {
-    html += `<div class="row" style="grid-template-columns:repeat(${cols},minmax(0,1fr))">` +
-      gs.slice(i, i + cols).map(g => bookHTML(g.books.find(current) || g.first, { count: g.books.length, badge: badgeOf(g), act: g.books.length > 1 ? 'series' : 'open', key: g.key })).join('') +
-      '</div><div class="plank"></div>';
-  }
+  sections(list).forEach(sec => {
+    const gs = sorted(groupsOf(sec.books));
+    if (sec.label != null) html += `<div class="shlab"><b>${esc(sec.label)}</b><span>${sec.books.length}</span></div>`;
+    for (let i = 0; i < gs.length; i += cols) {
+      html += `<div class="row" style="grid-template-columns:repeat(${cols},minmax(0,1fr))">` +
+        gs.slice(i, i + cols).map(g => bookHTML(g.books.find(current) || g.first, { count: g.books.length, badge: badgeOf(g), act: g.books.length > 1 ? 'series' : 'open', key: g.key })).join('') +
+        '</div><div class="plank"></div>';
+    }
+  });
   el.innerHTML = html + '</div>';
+}
+/* Tri « Par emplacement » : une étagère par emplacement (« salon, étagère 3 »), les livres sans emplacement à la fin. */
+function sections(list) {
+  if (S.sort !== 'emplacement') return [{ label: null, books: list }];
+  const m = new Map(), none = 'Sans emplacement';
+  list.forEach(b => {
+    const l = (S.lieu === 'Tous' && b.lieu ? b.lieu + (b.emplacement ? ' · ' + b.emplacement : '') : b.emplacement) || (S.lieu === 'Tous' && b.lieu ? b.lieu : none);
+    if (!m.has(l)) m.set(l, []); m.get(l).push(b);
+  });
+  return [...m.entries()].sort((a, b) => (a[0] === none) - (b[0] === none) || a[0].localeCompare(b[0], 'fr', { numeric: true })).map(([label, books]) => ({ label, books }));
 }
 let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => S.tab === 'lib' && render(), 150); });
 
@@ -461,7 +484,7 @@ let ficheId = null, ficheBack = false;
 function openFiche(id, src) {
   const b = byId(id); if (!b) return;
   const go = () => { ficheId = id; ficheBack = false; drawFiche(); };
-  const cov = src && src.querySelector('.cov');
+  const cov = src && (src.classList.contains('sp') ? src : src.querySelector('.cov'));
   history.pushState({ o: 'fiche' }, '');
   if (document.startViewTransition && cov && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     cov.style.viewTransitionName = 'bk';
@@ -482,7 +505,7 @@ function drawFiche(keepScroll) {
   const rs = reads(b), cur = current(b), wish = b.statut === 'wishlist', n = +b.etoiles || 0;
   const fin = rs.filter(r => r.e === 'lu');
   const meta = [b.tome ? 'Tome ' + b.tome : '', b.auteur, wish ? 'dans tes envies' : b.lieu ? 'à ' + b.lieu + (b.emplacement ? ', ' + b.emplacement : '') : '', b.edition].filter(Boolean).join(' · ');
-  const al = lastName(b.auteur), sk = b.tome ? skey(b) : '';
+  const al = lastName(b.auteur), sk = b.tome ? skey(b) : '', ded = dedOf(b), oldNote = noteObj(b).t;
   const alsoG = al ? groupsOf(owned().filter(x => x.id !== b.id && (!sk || skey(x) !== sk) && lastName(x.auteur) === al)).slice(0, 9) : [];
   const dosDates = rs.length ? rs.map(r => r.e === 'encours' ? 'Commencé ' + (r.d ? 'le ' + fmtDate(r.d) : '') : r.e === 'lu' ? 'Lu ' + (r.f ? (r.f.length === 10 ? 'le ' : '') + fmtDate(r.f) : '') : 'Abandonné').join('<br>') : 'Pas encore lu';
   const primary = wish ? `<button class="btn" data-act="bought">Je l'ai acheté</button>`
@@ -492,8 +515,8 @@ function drawFiche(keepScroll) {
     <div class="fbar"><button class="back" data-act="close"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>${wish ? 'Envies' : 'Retour'}</button>
     <button class="round" data-act="edit" aria-label="Modifier le titre, l'auteur ou le tome"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button></div>
     <button class="flip${ficheBack ? ' back' : ''}" data-act="flip" aria-label="Retourner le livre"><div class="inner">${coverHTML(b)}
-      <div class="dos"><div class="d">${dosDates}${b.achat ? '<br>Acheté ' + esc(b.achat) : ''}</div>${b.phrase ? `<q>${esc(b.phrase)}</q>` : '<div class="d">Écris ta phrase sur ce livre plus bas : elle s\'affichera ici.</div>'}<div class="e">${n ? '★'.repeat(n) : ''}</div></div></div></button>
-    <p class="fhint">${ficheBack ? 'Touche pour revenir à la couverture' : 'Touche la couverture pour la retourner'}</p>
+      <div class="dos${ded ? ' hasded' : ''}">${ded ? `<div class="dg">${ded.p ? `<img src="${esc(ded.p)}" alt="" referrerpolicy="no-referrer">` : ''}<span>${esc(dedLine(ded))}</span></div>` : ''}<div class="d">${dosDates}${b.achat ? '<br>Acheté ' + esc(b.achat) : ''}</div>${b.phrase ? `<q>${esc(b.phrase)}</q>` : ded ? '' : '<div class="d">Écris ta phrase sur ce livre plus bas : elle s\'affichera ici.</div>'}<div class="e">${n ? '★'.repeat(n) : ''}</div></div></div></button>
+    <p class="fhint">${flipHint(ded)}</p>
     <h1>${esc(b.titre)}</h1><p class="fmeta">${esc(meta)}${cur && cur.d ? ' · commencé ' + (cur.d === today() ? 'aujourd\'hui' : 'le ' + fmtDate(cur.d)) : ''}</p>
     <div class="btns">${primary}</div>
     <div class="stars"><span>Ma note</span><div>${[1, 2, 3, 4, 5].map(i => `<button data-act="star" data-v="${i}" class="${i <= n ? 'on' : ''}" aria-label="${i} sur 5"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8 6.8 19.6l1-5.8-4.3-4.1 5.9-.8z"/></svg></button>`).join('')}</div></div>
@@ -506,6 +529,9 @@ function drawFiche(keepScroll) {
       <div><span>Acheté</span><input id="f-achat" type="text" value="${esc(b.achat)}" placeholder="où, quand"></div>
       ${b.isbn && !/^inconnu/.test(b.isbn) ? `<div><span>ISBN</span><span>${esc(b.isbn)}</span></div>` : ''}
     </div>
+    ${wish ? '' : ded ? `<label>Dédicace</label><div class="dedc">${ded.p ? `<button class="dedt" data-act="dphoto" data-id="${esc(b.id)}" aria-label="Agrandir la photo"><img src="${esc(ded.p)}" alt="" referrerpolicy="no-referrer"></button>` : ''}<div><b>${esc(ded.par ? 'Par ' + ded.par : 'Dédicacé')}</b><span>${esc([ded.ou, monthText(ded.q)].filter(Boolean).join(', ') || 'Lieu et date non précisés')}</span></div><button class="btn line" data-act="ded">Modifier</button></div>`
+      : `<button class="btn line dedadd" data-act="ded">${IC.camera}Ajouter une dédicace</button>`}
+    ${oldNote ? `<label>Note</label><p class="oldnote">${esc(oldNote)}</p>` : ''}
     ${rs.length ? `<label>Mes lectures</label><div class="reads">${rs.map((r, i) => `<div class="read">
       <div><label for="rd${i}">Début</label><input id="rd${i}" type="date" data-ri="${i}" data-rf="d" value="${r.d && r.d.length === 10 ? r.d : ''}"></div>
       <div>${r.e === 'encours' ? '<label>Fin</label><input type="text" value="en cours" disabled>' : r.e === 'abandon' ? '<label>Fin</label><input type="text" value="abandonné" disabled>'
@@ -518,6 +544,7 @@ function drawFiche(keepScroll) {
   f.style.setProperty('--tint', tints[(b.couverture || '').slice(0, 120) + (b.couverture || '').length] || shade(hashColor(b.titre)));
   tintOf(b).then(c => { if (ficheId === b.id) { f.style.setProperty('--tint', c); f.style.setProperty('--tintdark', c); document.querySelector('meta[name=theme-color]').content = c; } });
 }
+const flipHint = ded => ficheBack ? 'Touche pour revenir à la couverture' : ded ? 'Touche la couverture pour voir la dédicace' : 'Touche la couverture pour la retourner';
 function setReads(b, arr, msg) { patch(b.id, readsPatch(arr), msg); }
 /* Emplacements déjà utilisés dans un lieu, les plus fréquents d'abord. */
 function emps(lieu) {
@@ -982,14 +1009,14 @@ function download(name, text, type) {
 function exportBooks(kind) {
   const d = today();
   if (kind === 'json') return download('ma-bibliotheque-' + d + '.json', JSON.stringify({ version: VERSION, date: d, books: S.books, series: S.series }, null, 1), 'application/json');
-  const cols = ['titre', 'tome', 'auteur', 'type', 'statut', 'lieu', 'emplacement', 'edition', 'isbn', 'etoiles', 'phrase', 'achat', 'ajoute_le', 'lecture', 'couverture'];
+  const cols = ['titre', 'tome', 'auteur', 'type', 'statut', 'lieu', 'emplacement', 'edition', 'dedicace', 'isbn', 'etoiles', 'phrase', 'achat', 'ajoute_le', 'lecture', 'couverture'];
   const cell = v => { v = String(v == null ? '' : v); if (/^data:/.test(v)) v = '(photo)'; return /[";\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-  download('ma-bibliotheque-' + d + '.csv', '﻿' + [cols.join(';')].concat(S.books.map(b => cols.map(c => cell(b[c])).join(';'))).join('\n'), 'text/csv');
+  download('ma-bibliotheque-' + d + '.csv', '﻿' + [cols.join(';')].concat(S.books.map(b => cols.map(c => cell(c === 'dedicace' ? (dedOf(b) ? dedLine(dedOf(b)) : '') : b[c])).join(';'))).join('\n'), 'text/csv');
 }
 /* Les couvertures sont gardées par le service hors ligne (sw.js), pour la librairie sans réseau. */
 function warmCovers(force) {
   if (!('serviceWorker' in navigator) || !navigator.serviceWorker.controller || !navigator.onLine) return;
-  const urls = [...new Set(S.books.map(b => b.couverture).filter(c => /^https:\/\//.test(c || '')))];
+  const urls = [...new Set(S.books.map(b => b.couverture).concat(S.books.map(b => (dedOf(b) || {}).p)).filter(c => /^https:\/\//.test(c || '')))];
   const sig = urls.length + ':' + urls.join('').length;
   if (!force && store.get('warmSig', '') === sig && Date.now() - store.get('warmAt', 0) < 3 * 864e5) return;
   navigator.serviceWorker.controller.postMessage({ t: 'covers', urls });
@@ -1210,6 +1237,243 @@ async function readBarcode(file) {
   return null;
 }
 
+/* ================= v4.4 : la vue par les tranches ================= */
+/* Chaque livre devient une tranche : sa couleur vient de la couverture, sa hauteur suit le format.
+   Une série garde la même tranche d'un tome à l'autre, et les tomes qui te manquent laissent un vide en pointillés. */
+const FMT = { BD: [128, 15, 19], Comics: [116, 13, 16], Manga: [92, 17, 21], Livre: [108, 19, 28] };
+const h01 = s => ([...String(s)].reduce((a, c) => (a * 33 + c.charCodeAt(0)) >>> 0, 5381) % 1000) / 1000;
+const hkey = s => ([...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7)).toString(36) + String(s).length.toString(36);
+const SPC = store.get('spc', {});                 // couleur des tranches déjà calculées : { clé de couverture: '#rrggbb' ou '' }
+const SPU = new Map();                            // clé -> adresse de la couverture (pour le calcul)
+let spcSave = null;
+function spineDim(b, key) {
+  const f = FMT[b.type] || FMT.BD, big = window.innerWidth >= 700 ? 1.25 : 1;
+  const w = f[1] + h01(key) * (f[2] - f[1]), h = f[0] + (h01(key + 'h') - .5) * (b.type === 'Livre' ? 16 : 4);
+  return { w: Math.round(w * big), h: Math.round(h * big) };
+}
+const lumOf = hex => { const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255); return .2126 * r + .7152 * g + .0722 * b; };
+/* Couleur d'une série : celle de la première couverture qui en a une (sinon une couleur fixe tirée du titre). */
+function spineColor(g) {
+  const withCov = g.books.find(b => okCover(b.couverture));
+  const fb = hashColor(g.first.titre);
+  if (!withCov) return { c: fb };
+  const ck = hkey(withCov.couverture.length > 300 ? withCov.couverture.slice(0, 200) + withCov.couverture.slice(-100) : withCov.couverture);
+  SPU.set(ck, withCov.couverture);
+  return { c: SPC[ck] || fb, ck: SPC[ck] == null ? ck : '' };
+}
+function spineHTML(b, dim, col) {
+  const short = b.tome && String(b.tome).length <= 4 ? String(b.tome) : '';
+  const lt = lumOf(col.c) > .5, mark = b.edition || dedOf(b);
+  const label = b.titre + (b.tome ? ', tome ' + b.tome : '') + (b.auteur ? ', ' + b.auteur : '');
+  const title = b.type === 'Livre' ? `${esc(b.titre)}${b.auteur ? `<em>${esc(b.auteur.split(',')[0])}</em>` : ''}` : esc(b.titre);
+  return `<button class="sp${lt ? ' lt' : ''}${b.type === 'Livre' ? ' nov' : ''}" data-act="open" data-id="${esc(b.id)}"${col.ck ? ` data-ck="${col.ck}"` : ''} style="--c:${col.c};width:${dim.w}px;height:${dim.h}px" aria-label="${esc(label)}" title="${esc(label)}"><span class="st">${title}</span>${short ? `<span class="sn">${esc(short)}</span>` : ''}${current(b) ? '<i class="rib"></i>' : ''}${mark ? '<i class="sed"></i>' : ''}</button>`;
+}
+function drawSpines(el, list) {
+  const t0 = performance.now();
+  const all = new Map(groupsOf(owned()).map(g => [g.key, g]));
+  const W = el.clientWidth - 40 - 16, GAP = 2;
+  let html = '<div class="shelf spines">';
+  sections(list).forEach(sec => {
+    if (sec.label != null) html += `<div class="shlab"><b>${esc(sec.label)}</b><span>${sec.books.length}</span></div>`;
+    const items = [];
+    sorted(groupsOf(sec.books)).forEach(g => {
+      const col = spineColor(g), dim = spineDim(g.first, g.key);
+      // Les tomes qui manquent (6 au plus) : un vide en pointillés à leur place.
+      const full = all.get(g.key), miss = full && !/^x\|/.test(g.key) ? seriesMiss(full) : [];
+      const gh = miss.length && miss.length <= 6 ? miss.map(n => ({ n, t: n })) : [];
+      const bs = g.books.map(b => ({ b, t: tomeNum(b.tome) }));
+      const seq = bs.concat(gh).sort((a, b) => (a.t == null ? 1e4 : a.t) - (b.t == null ? 1e4 : b.t));
+      seq.forEach(x => items.push({ w: dim.w, html: x.b ? spineHTML(x.b, dim, col)
+        : `<button class="sp gh" data-act="series" data-key="${esc(g.key)}" style="width:${dim.w}px;height:${dim.h}px" aria-label="${esc(g.first.titre)}, tome ${x.n} manquant" title="Tome ${x.n} manquant"><span class="sn">${x.n}</span></button>` }));
+    });
+    let row = '', used = 0;
+    items.forEach(it => {
+      if (used && used + it.w > W) { html += `<div class="srow">${row}</div><div class="plank"></div>`; row = ''; used = 0; }
+      row += it.html; used += it.w + GAP;
+    });
+    if (row) html += `<div class="srow">${row}</div><div class="plank"></div>`;
+  });
+  el.innerHTML = html + '</div>';
+  watchSpines(el);
+  if (window.__bib) window.__bib.spineMs = Math.round(performance.now() - t0);
+}
+/* Couleurs : calculées seulement pour les étagères qu'on voit, 3 à la fois, puis gardées sur le téléphone. */
+let spIO = null; const spQ = [], spBusy = new Set(); let spRun = 0;
+function watchSpines(el) {
+  if (spIO) spIO.disconnect();
+  if (!('IntersectionObserver' in window)) return;
+  spIO = new IntersectionObserver(es => es.forEach(e => {
+    if (!e.isIntersecting) return; spIO.unobserve(e.target);
+    e.target.querySelectorAll('[data-ck]').forEach(x => { const k = x.dataset.ck; if (SPC[k] == null && !spBusy.has(k)) { spBusy.add(k); spQ.push(k); } });
+    spPump();
+  }), { rootMargin: '600px 0px' });
+  el.querySelectorAll('.srow').forEach(r => spIO.observe(r));
+}
+function spPump() {
+  while (spRun < 3 && spQ.length) {
+    const k = spQ.shift(); spRun++;
+    domColor(SPU.get(k)).then(c => {
+      SPC[k] = c || ''; spRun--; spBusy.delete(k);
+      if (c) document.querySelectorAll(`[data-ck="${k}"]`).forEach(x => { x.style.setProperty('--c', c); x.classList.toggle('lt', lumOf(c) > .5); x.removeAttribute('data-ck'); });
+      clearTimeout(spcSave); spcSave = setTimeout(() => store.set('spc', SPC), 800);
+      spPump();
+    });
+  }
+}
+/* Couleur dominante (et non une moyenne boueuse) : on regroupe les pixels par teinte et on garde le groupe le plus présent,
+   en favorisant les couleurs franches et le bord gauche, côté tranche. */
+function domColor(url) {
+  return new Promise(res => {
+    if (!url) return res(null);
+    const img = new Image(); img.crossOrigin = 'anonymous'; img.referrerPolicy = 'no-referrer'; img.decoding = 'async';
+    const to = setTimeout(() => res(null), 9000);
+    img.onload = () => {
+      clearTimeout(to);
+      try {
+        const W = 20, H = 30, c = document.createElement('canvas'); c.width = W; c.height = H;
+        const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0, W, H);
+        const d = x.getImageData(0, 0, W, H).data, bins = new Map();
+        for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+          const r = d[i], g = d[i + 1], b = d[i + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+          const w = (.35 + 1.6 * (mx - mn) / 255) * (p % W < 5 ? 1.6 : 1);
+          const k = (r >> 5) << 6 | (g >> 5) << 3 | (b >> 5), o = bins.get(k) || [0, 0, 0, 0];
+          o[0] += w; o[1] += r * w; o[2] += g * w; o[3] += b * w; bins.set(k, o);
+        }
+        let best = null; bins.forEach(o => { if (!best || o[0] > best[0]) best = o; });
+        res('#' + [1, 2, 3].map(j => pad(Math.round(best[j] / best[0]).toString(16))).join(''));
+      } catch (e) { res(null); }
+    };
+    img.onerror = () => { clearTimeout(to); res(null); };
+    img.src = url;
+  });
+}
+function setView(v) {
+  if (S.view === v) return;
+  S.view = v; store.set('view', v);
+  const go = () => { const l = $('#libx') && libList(); document.querySelectorAll('.vsw button').forEach(x => { x.classList.toggle('on', x.dataset.v === v); x.setAttribute('aria-pressed', x.dataset.v === v); }); drawShelf(l, false); };
+  if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) document.startViewTransition(go); else go();
+}
+
+/* ================= v4.4 : la vitrine ================= */
+/* Tes pièces : éditions particulières (tirage de tête, signé, collector…) et livres dédicacés. */
+const EDRANK = { 'Tirage de tête': 0, 'Signé': 1, 'Collector': 2, 'Édition spéciale': 3 };
+const vRank = b => b.edition && EDRANK[b.edition] != null ? EDRANK[b.edition] : dedOf(b) ? 1 : 4;
+function vitrine() {
+  return owned().filter(b => b.edition || dedOf(b)).sort((a, b) => vRank(a) - vRank(b) || norm(a.titre).localeCompare(norm(b.titre)) || tsort(a.tome).localeCompare(tsort(b.tome)));
+}
+const vKind = (b, k) => k === 'all' || (k === 'ded' ? !!dedOf(b) : b.edition === k);
+function drawVitrine(el) {
+  const all = vitrine();
+  if (!all.length) {
+    el.innerHTML = `<section class="vit"><div class="vit-h"><span class="vit-k">La vitrine</span><b>Encore vide</b></div>
+      <p class="vit-e">Tes collectors, tirages de tête et albums dédicacés viendront ici tout seuls. Dans la fiche d'un livre, choisis son <b>édition</b>, ou ajoute la <b>photo de sa dédicace</b>.</p></section>`;
+    return;
+  }
+  const nDed = all.filter(dedOf).length, eds = {};
+  all.forEach(b => { if (b.edition) eds[b.edition] = (eds[b.edition] || 0) + 1; });
+  const kinds = [['all', 'Tout', all.length]].concat(nDed ? [['ded', 'Dédicaces', nDed]] : [], Object.keys(eds).sort((a, b) => (EDRANK[a] ?? 9) - (EDRANK[b] ?? 9)).map(e => [e, e === 'Signé' ? 'Signés' : e === 'Collector' ? 'Collectors' : e === 'Tirage de tête' ? 'Tirages de tête' : e, eds[e]]));
+  if (!kinds.some(k => k[0] === S.vitK)) S.vitK = 'all';
+  const list = all.filter(b => vKind(b, S.vitK));
+  const sum = [nDed ? nDed + ' dédicace' + (nDed > 1 ? 's' : '') : '', ...Object.keys(eds).map(e => eds[e] + ' ' + (eds[e] > 1 ? kinds.find(k => k[0] === e)[1].toLowerCase() : e.toLowerCase()))].filter(Boolean).join(' · ');
+  el.innerHTML = `<section class="vit"><div class="vit-h"><span class="vit-k">La vitrine</span><b>${all.length} pièce${all.length > 1 ? 's' : ''}</b>${kinds.length > 2 ? '' : `<span class="vit-s">${esc(sum)}</span>`}</div>
+    ${kinds.length > 2 ? `<div class="vit-f">${kinds.map(k => `<button data-act="vitk" data-v="${esc(k[0])}" class="${S.vitK === k[0] ? 'on' : ''}">${esc(k[1])}<span>${k[2]}</span></button>`).join('')}</div>` : ''}
+    <div class="vit-tr" id="vtr">${list.map(pieceHTML).join('')}</div>
+    <div class="vit-ix" id="vix" aria-hidden="true">${list.length > 12 ? `<small>1 / ${list.length}</small>` : list.length > 1 ? list.map((b, i) => `<i${i ? '' : ' class="on"'}></i>`).join('') : ''}</div></section>`;
+  const tr = $('#vtr'); let raf = 0;
+  const focus = () => {
+    raf = 0; const items = tr.children; if (!items.length) return;
+    const mid = tr.scrollLeft + tr.clientWidth / 2; let bi = 0, bd = 1e9;
+    for (let i = 0; i < items.length; i++) { const it = items[i], dd = Math.abs(it.offsetLeft + it.offsetWidth / 2 - mid); if (dd < bd) { bd = dd; bi = i; } }
+    for (let i = 0; i < items.length; i++) items[i].classList.toggle('on', i === bi);
+    document.querySelectorAll('#vix i').forEach((x, i) => x.classList.toggle('on', i === bi));
+    const sm = $('#vix small'); if (sm) sm.textContent = (bi + 1) + ' / ' + items.length;
+  };
+  tr.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(focus); }, { passive: true });
+  focus();
+}
+function pieceHTML(b) {
+  const d = dedOf(b);
+  const plq = [b.edition, d ? (b.edition ? 'dédicacé' : 'Dédicacé') : ''].filter(Boolean).join(' · ');
+  return `<figure class="vp"><div class="vp-st"><span class="vp-l" aria-hidden="true"></span>${bookHTML(b, { noRibbon: true })}${d && d.p ? `<button class="vp-d" data-act="dphoto" data-id="${esc(b.id)}" aria-label="Voir la dédicace"><img src="${esc(d.p)}" alt="" loading="lazy" referrerpolicy="no-referrer"></button>` : ''}</div>
+    <figcaption><span class="plq">${esc(plq)}</span><b>${esc(b.titre)}${b.tome ? ' · ' + esc(b.tome) : ''}</b><em>${esc(d ? dedLine(d) : b.auteur)}</em></figcaption></figure>`;
+}
+
+/* ================= v4.4 : la dédicace ================= */
+/* Rangée dans la colonne « note » du Sheet (déjà là depuis la v3) : pas besoin de recoller le script.
+   Si cette colonne contenait une note de l'ancienne appli, elle est gardée telle quelle. */
+function noteObj(b) {
+  const s = String(b.note || '');
+  if (s.charAt(0) === '{') { try { const o = JSON.parse(s); if (o && o.v === 1) return o; } catch (e) {} }
+  return { v: 1, t: s };
+}
+const dedOf = b => { const d = noteObj(b).ded; return d && (d.p || d.par || d.ou || d.q) ? d : null; };
+function setDed(b, d, msg) {
+  const o = noteObj(b); if (d) o.ded = d; else delete o.ded;
+  patch(b.id, { note: o.ded ? JSON.stringify(o) : (o.t || '') }, msg);
+}
+const monthText = q => { const p = String(q || '').split('-'); return p.length > 1 ? MOIS[+p[1] - 1] + ' ' + p[0] : p[0] || ''; };
+const dedLine = d => [d.par ? 'Dédicacé par ' + d.par : 'Dédicacé', [d.ou, monthText(d.q)].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
+function dedPlaces() { const c = {}; owned().forEach(b => { const d = dedOf(b); if (d && d.ou) c[d.ou] = (c[d.ou] || 0) + 1; }); return Object.keys(c).sort((a, b) => c[b] - c[a]); }
+let DED = null;
+function openDed(b) {
+  const d = dedOf(b) || {};
+  DED = { id: b.id, p: d.p || '', par: d.par != null ? d.par : (b.auteur || '').split(',')[0].trim(), ou: d.ou || '', q: d.q || today().slice(0, 7), canvas: null, had: !!dedOf(b), busy: false };
+  openSheet('<div id="dedp"></div>'); drawDed();
+}
+function keepDed() { if (!$('#d-par')) return; DED.par = $('#d-par').value.trim(); DED.ou = $('#d-ou').value.trim(); DED.q = $('#d-q').value; }
+function drawDed() {
+  const p = $('#dedp'), b = DED && byId(DED.id); if (!p || !b) return;
+  p.innerHTML = `<h3>${DED.had ? 'La dédicace' : 'Ajouter une dédicace'}</h3><p class="msg">${esc(b.titre)}${b.tome ? ', tome ' + esc(b.tome) : ''}</p>
+    <div class="dedph${DED.p ? ' has' : ''}">${DED.p ? `<img src="${esc(DED.p)}" alt="Photo de la dédicace" referrerpolicy="no-referrer">` : `<div class="dedph-e">${IC.camera}<span>La page dédicacée, prise bien à plat</span></div>`}
+      <label class="btn ${DED.p ? 'alt' : ''} file">${DED.busy ? 'Préparation…' : DED.p ? 'Changer la photo' : 'Prendre ou choisir une photo'}<input type="file" accept="image/*" id="d-file"></label></div>
+    <label for="d-par">Dédicacé par</label><input id="d-par" type="text" value="${esc(DED.par)}" placeholder="l'auteur, le dessinateur…" autocomplete="off">
+    <div class="pair"><div><label for="d-ou">Où</label><input id="d-ou" type="text" list="d-ous" value="${esc(DED.ou)}" placeholder="Angoulême, une librairie…" autocomplete="off"><datalist id="d-ous">${dedPlaces().map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>
+      <div><label for="d-q">Quand</label><input id="d-q" type="month" value="${esc(DED.q)}"></div></div>
+    <div class="btns">${DED.had ? '<button class="btn danger" data-act="ddel">Retirer</button>' : '<button class="btn alt" data-act="sclose">Annuler</button>'}<button class="btn" data-act="dsave"${DED.busy ? ' disabled' : ''}>Enregistrer</button></div>`;
+}
+/* Photo : tout de suite une version légère dans le Sheet, puis la version nette dans ton Drive (même dossier que les couvertures). */
+async function fileCanvas(file, long) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const k = Math.min(1, long / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, c.width, c.height); return c;
+  } finally { URL.revokeObjectURL(url); }
+}
+function lightPhoto(c) {
+  let w = 560, q = .74, out = '';
+  for (let i = 0; i < 10; i++) { out = sizedCanvas(c, w).toDataURL('image/jpeg', q); if (out.length < 34000) break; w = Math.round(w * .87); q = Math.max(.45, q - .05); }
+  return out;
+}
+async function dedFile(file) {
+  keepDed(); DED.busy = true; drawDed();
+  try { DED.canvas = await fileCanvas(file, 1800); DED.p = lightPhoto(DED.canvas); }
+  catch (e) { toast('Cette image ne s\'ouvre pas. Essaie une photo JPEG.'); }
+  DED.busy = false; drawDed();
+}
+async function saveDed() {
+  keepDed();
+  const b = byId(DED.id); if (!b) return closeSheet();
+  const d = { p: DED.p, par: DED.par, ou: DED.ou, q: DED.q }, canvas = DED.canvas, light = DED.p;
+  closeSheet(); setDed(b, d, DED.had ? 'Dédicace modifiée' : 'Dédicace ajoutée : le livre entre dans ta vitrine');
+  ficheBack = !!d.p; const fl = $('.fiche .flip'); if (fl) fl.classList.toggle('back', ficheBack);
+  if (!canvas) return;
+  try {
+    const big = canvas.toDataURL('image/jpeg', .86);
+    const r = await call('upload', [big.split(',')[1], ('Dédicace ' + b.titre + (b.tome ? ' ' + b.tome : '')).slice(0, 80)]);
+    const url = r && r.id ? await driveUrl(r.id) : '';
+    const x = byId(b.id), cur = x && dedOf(x);
+    if (url && cur && cur.p === light) setDed(x, Object.assign({}, cur, { p: url }));
+  } catch (e) { /* hors ligne ou Drive pas autorisé : la version légère reste, c'est suffisant */ }
+}
+function openPhoto(src, cap) {
+  const d = document.createElement('div'); d.className = 'lb'; d.setAttribute('role', 'dialog');
+  d.innerHTML = `<img src="${esc(src)}" alt="Dédicace" referrerpolicy="no-referrer">${cap ? `<p>${esc(cap)}</p>` : ''}<span>Touche pour fermer</span>`;
+  d.addEventListener('click', () => { d.classList.add('out'); setTimeout(() => d.remove(), 200); });
+  document.body.appendChild(d);
+}
+
 /* ================= Toast ================= */
 let undoFn = null, toastH;
 function toast(t, undo) {
@@ -1225,7 +1489,18 @@ document.addEventListener('click', async e => {
   if (t.dataset.tab) { S.tab = t.dataset.tab; store.set('tab', S.tab); S.searching = false; S.q = ''; window.scrollTo(0, 0); return render(); }
   const act = t.dataset.act, id = t.dataset.id, v = t.dataset.v, b = id ? byId(id) : ficheId ? byId(ficheId) : null;
   switch (act) {
-    case 'open': if (!sheet.hidden) closeSheet(); t.classList.add('pull'); setTimeout(() => t.classList.remove('pull'), 300); return openFiche(id, t);
+    case 'open':
+      if (!sheet.hidden) closeSheet();
+      t.classList.add('pull');
+      if (t.classList.contains('sp')) { setTimeout(() => openFiche(id, t), 170); setTimeout(() => t.classList.remove('pull'), 700); return; }
+      setTimeout(() => t.classList.remove('pull'), 300); return openFiche(id, t);
+    /* v4.4 */
+    case 'view': return setView(v);
+    case 'vitk': S.vitK = v; return drawShelf([], false);
+    case 'ded': return openDed(b);
+    case 'dsave': return saveDed();
+    case 'ddel': { const x = byId(DED.id); closeSheet(); if (x) { ficheBack = false; setDed(x, null, 'Dédicace retirée'); } return; }
+    case 'dphoto': { const x = byId(id), d = x && dedOf(x); if (d && d.p) openPhoto(d.p, x.titre + (x.tome ? ', tome ' + x.tome : '') + ' · ' + dedLine(d)); return; }
     case 'series': return openSeries(t.dataset.key);
     case 'search': S.searching = !S.searching; if (!S.searching) S.q = ''; return render();
     case 'lieu': S.lieu = v; store.set('lieu', v); return render();
@@ -1233,7 +1508,7 @@ document.addEventListener('click', async e => {
     case 'past': return openPast();
     case 'connect': { const c = readConnect($('#link').value); if (!c) { $('#wmsg').textContent = 'Ce lien ne ressemble pas à un lien de connexion.'; return; } return connect(c); }
     case 'close': return closeFiche();
-    case 'flip': ficheBack = !ficheBack; $('.fiche .flip').classList.toggle('back', ficheBack); $('.fiche .fhint').textContent = ficheBack ? 'Touche pour revenir à la couverture' : 'Touche la couverture pour la retourner'; return;
+    case 'flip': ficheBack = !ficheBack; $('.fiche .flip').classList.toggle('back', ficheBack); $('.fiche .fhint').textContent = flipHint(b && dedOf(b)); return;
     case 'start': { const rs = reads(b).filter(r => r.d || r.f || r.e !== 'lu' || reads(b).length > 1); rs.push({ d: today(), f: '', e: 'encours' }); return setReads(b, rs.length ? rs : [{ d: today(), f: '', e: 'encours' }], 'Bonne lecture !'); }
     case 'finish': { const rs = reads(b); const r = rs.find(x => x.e === 'encours'); r.e = 'lu'; r.f = today(); return setReads(b, rs, 'Fini ! Pense à le noter.'); }
     case 'drop': { const rs = reads(b); const r = rs.find(x => x.e === 'encours'); r.e = 'abandon'; r.f = today(); return setReads(b, rs, 'Lecture abandonnée'); }
@@ -1354,6 +1629,7 @@ document.addEventListener('change', async e => {
       else addS.res.forEach(r => r.isbn = r.isbn || code);
     } catch (err) { addS.msg = 'Image illisible.'; drawAdd(); }
   }
+  if (t.id === 'd-file' && t.files[0]) { const f = t.files[0]; t.value = ''; return dedFile(f); }
   if (t.id === 'c-file' && t.files[0]) { const f = t.files[0], x = byId(covS.id); t.value = ''; return scanFor(x, { file: f }); }
   if (t.id === 't-file' && t.files[0]) { const f = t.files[0]; t.value = ''; return triScan(f); }
 });
@@ -1372,5 +1648,5 @@ if (S.cfg) refresh();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 if (window.Scan) Scan.back = goBack;
 if (window.Isbn) Isbn.back = goBack;
-window.__bib = { S, VERSION, covState, findCovers, scoreCand };
+window.__bib = { S, VERSION, covState, findCovers, scoreCand, dedOf, noteObj, vitrine };
 })();
