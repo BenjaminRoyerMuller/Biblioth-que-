@@ -28,7 +28,17 @@ function fmtDate(s) {
 }
 const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 const tsort = t => String(t || '').replace(/\d+/g, d => d.padStart(4, '0'));
-const tomeNum = t => { const m = String(t || '').match(/^\d+/); return m ? +m[0] : null; };
+// Numéro de tome : 1 à 3 chiffres seulement (« 1789 » ou une date n'est pas un numéro de tome)
+const tomeNum = t => { const m = String(t || '').trim().match(/^(\d{1,3})(?!\d)/); return m ? +m[0] : null; };
+// Google Sheets transforme parfois « 2.1 » en date (2 janvier) : on remet le tome tel qu'il a été tapé
+const fixTome = b => { const m = String(b.tome || '').match(/^\d{4}-(\d{2})-(\d{2})$/); if (m) b.tome = +m[2] + '.' + +m[1]; return b; };
+// Trous d'une série : on ne signale rien d'absurde (au-delà de 30 tomes manquants, c'est une erreur de saisie)
+function missing(nums) {
+  if (!nums.length) return [];
+  const have = new Set(nums), max = Math.max(...nums), miss = [];
+  for (let n = 1; n < max; n++) if (!have.has(n)) miss.push(n);
+  return miss.length > 30 ? [] : miss;
+}
 const okCover = c => !!c && /^(https:\/\/|data:image\/)/.test(c);
 const PALETTE = ['#24395C', '#B9562F', '#0E6E73', '#7A4B8C', '#2F5D8C', '#8C6A4A', '#B32025', '#3B5E46', '#5B2C4A', '#C79A3A'];
 const hashColor = s => PALETTE[[...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % PALETTE.length];
@@ -37,7 +47,7 @@ const TYPES = ['BD', 'Manga', 'Comics', 'Livre'];
 /* ================= État ================= */
 const S = {
   cfg: store.get('cfg', null),
-  books: store.get('books', []),
+  books: store.get('books', []).map(fixTome),
   ignored: store.get('ignored', []),
   queue: store.get('queue', []),
   tab: store.get('tab', 'lib'),
@@ -105,7 +115,7 @@ async function refresh() {
   if (S.queue.length) return;
   try {
     const d = await call('data');
-    S.books = d.books || []; S.ignored = d.ignored || []; S.online = true; S.loaded = true;
+    S.books = (d.books || []).map(fixTome); S.ignored = d.ignored || []; S.online = true; S.loaded = true;
     store.set('books', S.books); store.set('ignored', S.ignored);
     render();
   } catch (e) {
@@ -196,9 +206,7 @@ function groupsOf(list) {
 function holes() {
   return groupsOf(owned()).filter(g => g.books.length > 0).map(g => {
     const nums = g.books.map(b => tomeNum(b.tome)).filter(n => n != null);
-    if (!nums.length) return null;
-    const have = new Set(nums), miss = [];
-    for (let n = 1; n < Math.max(...nums); n++) if (!have.has(n)) miss.push(n);
+    const miss = missing(nums);
     return miss.length ? { g, miss } : null;
   }).filter(Boolean);
 }
@@ -793,8 +801,7 @@ function openEdit(b) {
 function openSeries(key) {
   const g = groupsOf(S.books).find(x => x.key === key); if (!g) return;
   const own = g.books.filter(b => b.statut !== 'wishlist').length, lus = g.books.filter(isRead).length;
-  const nums = g.books.map(b => tomeNum(b.tome)).filter(n => n != null), miss = [];
-  if (nums.length) for (let n = 1; n < Math.max(...nums); n++) if (!nums.includes(n)) miss.push(n);
+  const miss = missing(g.books.map(b => tomeNum(b.tome)).filter(n => n != null));
   openSheet(`<h3>${esc(g.first.titre)}</h3><p class="msg">${esc(g.first.auteur)}<br>${own} tome${own > 1 ? 's' : ''} possédé${own > 1 ? 's' : ''}, ${lus} lu${lus > 1 ? 's' : ''}${miss.length ? ' · il manque ' + miss.join(', ') : ''}</p>
     <div class="res">${g.books.map(b => bookHTML(b)).join('')}</div>
     <div class="btns"><button class="btn alt" data-act="seradd" data-key="${esc(key)}">Ajouter un tome</button></div>`);
