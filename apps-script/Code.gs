@@ -2,6 +2,10 @@
  * Ma bibliothèque v4 : le Google Sheet sert de base de données à l'appli web.
  * Ce script ne fait plus que lire et écrire dans l'onglet « Livres », protégé par une clé secrète.
  *
+ * v4.1 : les couvertures scannées sont rangées en haute qualité dans un dossier de ton Google Drive
+ * (« Ma bibliothèque · couvertures »). Après avoir collé ce fichier : exécuter autoriserDrive une fois,
+ * puis Gérer les déploiements > crayon > Version : Nouvelle version > Déployer (le lien ne change pas).
+ *
  * Installation : voir INSTALLATION-v4.md. En bref :
  *   1. Coller ce fichier à la place de Code.gs, enregistrer.
  *   2. Exécuter creerCle (une fois).
@@ -33,7 +37,7 @@ function api_(key, action, args) {
   const real = PropertiesService.getScriptProperties().getProperty('API_KEY');
   if (!real || key !== real) return json_({ ok: false, error: 'Clé refusée' });
   const fns = { data: getData, add: addBook, update: updateBook, remove: deleteBook, restore: restoreBook,
-                search: searchCovers, isbn: lookupIsbn, ignore: ignoreSuggestion, batch: batch_ };
+                search: searchCovers, isbn: lookupIsbn, ignore: ignoreSuggestion, batch: batch_, upload: uploadCover };
   if (!fns[action]) return json_({ ok: false, error: 'Action inconnue : ' + action });
   const lock = LockService.getScriptLock();
   try {
@@ -75,6 +79,13 @@ function creerCle() {
 }
 
 /** À exécuter après le déploiement : affiche le lien à ouvrir sur l'iPhone. */
+/** v4.1, à exécuter une fois : autorise le rangement des couvertures scannées dans ton Drive. */
+function autoriserDrive() {
+  const f = coverFolder_();
+  Logger.log('C\'est bon : les couvertures scannées iront dans le dossier « ' + f.getName() + ' » de ton Drive. ' +
+    'Fais maintenant Déployer > Gérer les déploiements > crayon > Version : Nouvelle version > Déployer.');
+}
+
 function lienDeConnexion() {
   const k = PropertiesService.getScriptProperties().getProperty('API_KEY');
   if (!k) throw new Error('Exécute d\'abord creerCle.');
@@ -225,4 +236,24 @@ function lookupIsbn(isbn) {
   isbn = String(isbn || '').replace(/[^0-9Xx]/g, '');
   const res = searchCovers(isbn);
   return { isbn: isbn, titre: res[0] ? res[0].titre : '', auteur: res[0] ? res[0].auteur : '', couvertures: res };
+}
+
+/* ---------- Couvertures scannées : rangées dans Google Drive ---------- */
+
+function coverFolder_() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('COVER_FOLDER');
+  if (id) { try { const f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) {} }
+  const f = DriveApp.createFolder('Ma bibliothèque · couvertures');
+  props.setProperty('COVER_FOLDER', f.getId());
+  return f;
+}
+
+/** Reçoit une image JPEG (base64), la range dans le dossier et la rend lisible par lien. */
+function uploadCover(b64, name) {
+  if (!b64 || b64.length > 8000000) throw new Error('Image invalide');
+  const blob = Utilities.newBlob(Utilities.base64Decode(b64), 'image/jpeg', String(name || 'couverture').replace(/[\\/:*?"<>|]/g, ' ').slice(0, 80) + '.jpg');
+  const file = coverFolder_().createFile(blob);
+  try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
+  return { id: file.getId() };
 }

@@ -1,7 +1,7 @@
 /* Ma bibliothèque v4 — appli web, données dans le Google Sheet via Apps Script. */
 (() => {
 'use strict';
-const VERSION = '4.0.0';
+const VERSION = '4.1.0';
 
 /* ================= Outils ================= */
 const $ = s => document.querySelector(s);
@@ -144,7 +144,7 @@ function removeLocal(id) {
 /* ================= Couvertures ================= */
 function coverHTML(b, extra) {
   const inner = okCover(b.couverture)
-    ? `<img src="${esc(b.couverture)}" alt="" loading="lazy" decoding="async">`
+    ? `<img src="${esc(b.couverture)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">`
     : `<div class="face" style="background:${hashColor(b.titre)}"><span>${esc(b.titre)}</span>${b.tome ? `<small>${/^\d/.test(b.tome) ? 'Tome ' : ''}${esc(b.tome)}</small>` : '<small>' + esc((b.auteur || '').split(',')[0]) + '</small>'}</div>`;
   return `<div class="cov">${inner}${extra || ''}</div>`;
 }
@@ -220,7 +220,7 @@ function render() {
   $('#tabs').hidden = false;
   document.querySelectorAll('#tabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
   if (!S.loaded && !S.books.length) { app.innerHTML = '<div class="top"><h1>Bibliothèque</h1></div><p class="sub">Ouverture de tes étagères…</p><div class="skel"></div><div class="skel"></div>'; return; }
-  ({ lib: renderLib, journal: renderJournal, envies: renderEnvies, bilan: renderBilan })[S.tab]();
+  ({ lib: renderLib, journal: renderJournal, envies: renderEnvies, bilan: renderBilan, covers: renderCovers })[S.tab]();
   syncBadge();
 }
 const header = (title, right) => `<div class="top"><h1>${title}</h1>${right || ''}</div>`;
@@ -236,6 +236,7 @@ function renderLib() {
   const lev = counts.Levallois || 0;
   app.innerHTML = header('Bibliothèque', `<button class="round" data-act="search" aria-label="Rechercher"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button>`) +
     `<p class="sub">${mine.length} livre${mine.length > 1 ? 's' : ''}${lev ? `, dont ${lev} à Levallois` : ''} <span id="sync" class="sync"></span></p>` +
+    (!q && !S.searching ? nudgeHTML() : '') +
     (S.searching ? `<div class="tools"><label class="search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" type="search" placeholder="Titre, auteur, série…" value="${esc(S.q)}" autocomplete="off" aria-label="Rechercher"></label><button class="btn alt" data-act="search">OK</button></div>` : '') +
     (!q && reading.length ? `<div class="now">${reading.map(b => {
       const r = current(b), n = r.d ? daysBetween(r.d, today()) : null;
@@ -385,7 +386,7 @@ function openFiche(id, src) {
 function closeFiche(fromPop) {
   const f = $('.fiche'); if (!f) return;
   ficheId = null; f.remove(); document.body.style.overflow = '';
-  if (!fromPop && history.state && history.state.o === 'fiche') history.back();
+  if (!fromPop && history.state && history.state.o === 'fiche') goBack();
 }
 function refreshFiche() { if (ficheId && $('.fiche')) drawFiche(true); }
 function drawFiche(keepScroll) {
@@ -431,10 +432,19 @@ function setReads(b, arr, msg) { patch(b.id, readsPatch(arr), msg); }
 /* ================= Panneaux ================= */
 const sheet = $('#sheet');
 function openSheet(html) { sheet.innerHTML = `<div class="panel" role="dialog" aria-modal="true">${html}</div>`; sheet.hidden = false; history.pushState({ o: 'sheet' }, ''); }
-function closeSheet(fromPop) { if (sheet.hidden) return; sheet.hidden = true; sheet.innerHTML = ''; if (!fromPop && history.state && history.state.o === 'sheet') history.back(); }
+function closeSheet(fromPop) { if (sheet.hidden) return; sheet.hidden = true; sheet.innerHTML = ''; if (!fromPop && history.state && history.state.o === 'sheet') goBack(); }
 sheet.addEventListener('click', e => { if (e.target === sheet) closeSheet(); });
-window.addEventListener('popstate', () => { if (!sheet.hidden) closeSheet(true); else if ($('.fiche')) closeFiche(true); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!sheet.hidden) closeSheet(); else closeFiche(); } });
+/* Bouton retour du téléphone : on ferme la couche du dessus, une seule. */
+let skipPop = 0;
+function goBack() { skipPop++; history.back(); }
+window.addEventListener('popstate', () => {
+  if (skipPop) { skipPop--; return; }
+  if (window.Scan && Scan.isOpen()) return Scan.close('pop');
+  if (!sheet.hidden) return closeSheet(true);
+  if ($('.tri')) return closeTri(true);
+  if ($('.fiche')) closeFiche(true);
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (window.Scan && Scan.isOpen()) Scan.close(); else if (!sheet.hidden) closeSheet(); else if ($('.tri')) closeTri(); else closeFiche(); } });
 
 /* ---------- Recherche de couvertures (depuis le téléphone, sinon via Apps Script) ---------- */
 async function searchBooks(query) {
@@ -450,9 +460,9 @@ async function searchBooks(query) {
   ((g && g.items) || []).forEach(it => {
     const v = it.volumeInfo || {}, img = v.imageLinks && (v.imageLinks.thumbnail || v.imageLinks.smallThumbnail);
     const ids = v.industryIdentifiers || [], is = (ids.find(i => i.type === 'ISBN_13') || ids.find(i => i.type === 'ISBN_10') || {}).identifier || '';
-    if (img) push({ titre: v.title + (v.subtitle ? ' : ' + v.subtitle : ''), auteur: (v.authors || []).join(', '), couverture: img.replace('http:', 'https:').replace('&edge=curl', '').replace('zoom=1', 'zoom=2'), isbn: is });
+    if (img) push({ titre: v.title + (v.subtitle ? ' : ' + v.subtitle : ''), auteur: (v.authors || []).join(', '), couverture: img.replace('http:', 'https:').replace('&edge=curl', '').replace('zoom=1', 'zoom=2'), isbn: is, src: 'Google' });
   });
-  ((ol && ol.docs) || []).forEach(d => { if (d.cover_i) push({ titre: d.title, auteur: (d.author_name || []).join(', '), couverture: 'https://covers.openlibrary.org/b/id/' + d.cover_i + '-L.jpg', isbn: (d.isbn || [])[0] || '' }); });
+  ((ol && ol.docs) || []).forEach(d => { if (d.cover_i) push({ titre: d.title, auteur: (d.author_name || []).join(', '), couverture: 'https://covers.openlibrary.org/b/id/' + d.cover_i + '-L.jpg', isbn: (d.isbn || []).find(x => /^97[89]/.test(x)) || (d.isbn || [])[0] || '', src: 'Open Library' }); });
   if (!g && !ol && S.cfg) { try { (await call('search', [query])).forEach(push); } catch (e) {} }
   return out.slice(0, 24);
 }
@@ -472,7 +482,8 @@ function drawAdd() {
     const r = a.pick, dup = findDup(r.titre, r.tome, r.isbn);
     p.innerHTML = `<h3>${a.statut === 'wishlist' ? 'Ajouter à tes envies' : 'Ajouter à ta bibliothèque'}</h3>
       <div style="display:flex;gap:16px;margin-top:14px;align-items:flex-start"><div style="width:92px;flex:none">${coverHTML({ titre: r.titre, couverture: r.couverture })}</div>
-      <div style="flex:1"><label for="a-t" style="margin-top:0">Titre</label><input id="a-t" type="text" value="${esc(r.titre)}"></div></div>
+      <div style="flex:1"><label for="a-t" style="margin-top:0">Titre</label><input id="a-t" type="text" value="${esc(r.titre)}">
+      <button class="btn line" data-act="ascan" style="min-height:40px;margin-top:10px;font-size:14px;width:100%">${a.scan ? 'Rescanner la couverture' : r.couverture ? 'Scanner plutôt le livre' : 'Scanner la couverture'}</button></div></div>
       <div class="pair"><div><label for="a-to">Tome</label><input id="a-to" type="text" value="${esc(r.tome || '')}" placeholder="aucun"></div><div><label for="a-ty">Type</label><select id="a-ty">${TYPES.map(t => `<option${t === (r.type || 'BD') ? ' selected' : ''}>${t}</option>`).join('')}</select></div></div>
       <label for="a-au">Auteur(s)</label><input id="a-au" type="text" value="${esc(r.auteur)}">
       ${a.statut === 'wishlist' ? '' : `<label>Rangé à</label><div class="seg">${lieux().map(l => `<button data-act="alieu" data-v="${esc(l)}" class="${(a.lieu || S.lieuDefault || 'Strasbourg') === l ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>`}
@@ -511,25 +522,263 @@ function drawCover() {
   const p = $('#covp'); if (!p) return;
   p.innerHTML = `<h3>Changer la couverture</h3>
     <form id="cform" style="display:flex;gap:8px;margin-top:14px"><input id="c-q" type="search" value="${esc(covS.q)}" aria-label="Rechercher une couverture"><button class="btn" type="submit">Chercher</button></form>
-    <div class="btns" style="margin-top:10px"><label class="btn alt file" style="margin:0">Prendre une photo<input type="file" accept="image/*" capture="environment" id="c-photo"></label><button class="btn line" data-act="cnone">Retirer</button></div>
+    <div class="btns" style="margin-top:10px"><button class="btn alt" data-act="cscan">Scanner le livre</button><label class="btn line file" style="margin:0">Image ou PDF<input type="file" accept="image/*,application/pdf" id="c-file"></label></div>
+    <div class="btns" style="margin-top:8px"><button class="btn line" data-act="cnone" style="flex:0 1 auto">Pas de couverture</button></div>
     <p class="msg">${esc(covS.msg)}</p>${resHTML(covS.res, 'cpick')}`;
 }
-async function runCoverSearch() { covS.msg = 'Recherche…'; drawCover(); covS.res = await searchBooks(covS.q); covS.msg = covS.res.length ? 'Touche la bonne couverture.' : 'Rien trouvé : essaie l\'ISBN, ou prends une photo.'; drawCover(); }
-function shrink(file) {
-  return new Promise((ok, ko) => {
-    const img = new Image(), url = URL.createObjectURL(file);
-    img.onload = () => {
-      let w = 360, q = .78, out = '';
-      for (let i = 0; i < 6; i++) {
-        const h = Math.round(img.height * w / img.width), c = document.createElement('canvas'); c.width = w; c.height = h;
-        c.getContext('2d').drawImage(img, 0, 0, w, h); out = c.toDataURL('image/jpeg', q);
-        if (out.length < 47000) break; w = Math.round(w * .85); q -= .06;
-      }
-      URL.revokeObjectURL(url); ok(out);
-    };
-    img.onerror = () => ko(new Error('Image illisible'));
-    img.src = url;
+async function runCoverSearch() { covS.msg = 'Recherche…'; drawCover(); covS.res = await searchBooks(covS.q); covS.msg = covS.res.length ? 'Touche la bonne couverture.' : 'Rien trouvé : essaie l\'ISBN, ou scanne le livre.'; drawCover(); }
+/* ================= Couvertures propres : recherche auto, tri, scan ================= */
+/* État d'une couverture : ok (validée ou scannée), check (trouvée, à vérifier), photo (ancienne photo), missing, none. */
+function covState(b) {
+  if (b.couverture === 'aucune') return 'none';
+  if (!okCover(b.couverture)) return 'missing';
+  if (b.verifie === 'garde' || b.verifie === 'scan') return 'ok';
+  if (/^data:/.test(b.couverture)) return 'photo';
+  return b.verifie === 'oui' ? 'ok' : 'check';
+}
+const STOP = new Set(['le', 'la', 'les', 'l', 'de', 'des', 'du', 'd', 'un', 'une', 'et', 'the', 'a', 'of', 'en', 'au', 'aux', 'tome', 't']);
+const lastName = a => { const p = norm(String(a || '').split(/,|&| et /)[0]).split(' ').filter(Boolean); return p.length ? p[p.length - 1] : ''; };
+function scoreCand(b, r) {
+  const bt = norm(b.titre).split(' ').filter(w => w.length > 1 && !STOP.has(w));
+  const rt = ' ' + norm(r.titre) + ' ';
+  let s = bt.length ? bt.filter(w => rt.includes(' ' + w + ' ')).length / bt.length : 0;
+  const n = tomeNum(b.tome);
+  if (n != null) {
+    const nums = (norm(r.titre).match(/\b\d{1,3}\b/g) || []).map(Number);
+    s += nums.includes(n) ? 0.5 : nums.length ? -0.6 : -0.15;
+  }
+  const al = lastName(b.auteur);
+  if (al && al.length > 2 && norm(r.auteur).includes(al)) s += 0.3;
+  if (b.isbn && r.isbn && r.isbn === b.isbn) s += 2;
+  return s;
+}
+function isbn10(i) {
+  i = String(i || '').replace(/[^0-9X]/gi, '');
+  if (/^\d{9}[\dX]$/i.test(i)) return i.toUpperCase();
+  if (!/^978\d{10}$/.test(i)) return '';
+  const core = i.slice(3, 12); let s = 0; for (let k = 0; k < 9; k++) s += (10 - k) * +core[k];
+  const c = (11 - s % 11) % 11; return core + (c === 10 ? 'X' : c);
+}
+/* Charge une image pour vérifier qu'elle existe vraiment (et mesurer sa taille). */
+function probe(url, ms) {
+  return new Promise(res => {
+    const i = new Image(); let done = false;
+    const end = v => { if (!done) { done = true; clearTimeout(t); res(v); } };
+    const t = setTimeout(() => end(null), ms || 8000);
+    i.referrerPolicy = 'no-referrer';
+    i.onload = () => end(i.naturalWidth > 40 && i.naturalHeight > 40 ? { w: i.naturalWidth, h: i.naturalHeight } : null);
+    i.onerror = () => end(null);
+    i.src = url;
   });
+}
+const coverCache = new Map();
+function findCovers(b) {
+  if (coverCache.has(b.id)) return coverCache.get(b.id);
+  const p = (async () => {
+    const au = (b.auteur || '').split(',')[0].trim();
+    const tome = b.tome && !/int[ée]grale/i.test(b.tome) ? b.tome : '';
+    let rs = /^97[89]\d{10}$/.test(b.isbn || '') ? await searchBooks(b.isbn) : [];
+    rs = rs.concat(await searchBooks([b.titre, tome, au].filter(Boolean).join(' ')));
+    if (rs.length < 4) rs = rs.concat(await searchBooks([b.titre, tome].filter(Boolean).join(' ')));
+    rs.forEach(r => r.score = scoreCand(b, r));
+    rs.sort((x, y) => y.score - x.score);
+    // Par ISBN : Open Library et Amazon ont souvent une image plus grande et plus fidèle.
+    const isbns = [];
+    if (b.isbn && /^\d{9,13}X?$/i.test(b.isbn)) isbns.push({ i: b.isbn, s: 2.6 });
+    rs.slice(0, 3).forEach(r => { if (r.isbn && r.score >= 0.9 && !isbns.some(x => x.i === r.isbn)) isbns.push({ i: r.isbn, s: r.score + 0.05 }); });
+    isbns.forEach(x => {
+      rs.push({ titre: b.titre, auteur: b.auteur, isbn: x.i, src: 'Open Library', score: x.s, couverture: 'https://covers.openlibrary.org/b/isbn/' + x.i + '-L.jpg?default=false' });
+      const ten = isbn10(x.i); if (ten) rs.push({ titre: b.titre, auteur: b.auteur, isbn: x.i, src: 'Amazon', score: x.s + 0.02, couverture: 'https://images-na.ssl-images-amazon.com/images/P/' + ten + '.01.LZZZZZZZ.jpg' });
+    });
+    const seen = new Set(), list = rs.filter(r => r.couverture !== b.couverture && !seen.has(r.couverture) && seen.add(r.couverture)).slice(0, 12);
+    const sizes = await Promise.all(list.map(r => probe(r.couverture, 9000)));
+    return list.map((r, k) => Object.assign(r, sizes[k] || {}, { ok: !!sizes[k] }))
+      .filter(r => r.ok && r.h / r.w > 1.05 && r.h / r.w < 1.75)
+      .map(r => Object.assign(r, { rank: r.score + Math.min(r.w, 500) / 500 * 0.25 }))
+      .sort((x, y) => y.rank - x.rank).slice(0, 6);
+  })().catch(() => []);
+  coverCache.set(b.id, p);
+  return p;
+}
+
+/* ---------- Enregistrer une couverture scannée (Google Drive en HD, sinon dans le Sheet) ---------- */
+function sizedCanvas(c, long) {
+  const k = Math.min(1, long / Math.max(c.width, c.height)); if (k === 1) return c;
+  const o = document.createElement('canvas'); o.width = Math.round(c.width * k); o.height = Math.round(c.height * k);
+  const x = o.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(c, 0, 0, o.width, o.height); return o;
+}
+function smallCover(c) {
+  let w = 420, q = .82, out = '';
+  for (let i = 0; i < 8; i++) { out = sizedCanvas(c, w * c.height / c.width > w ? w * c.height / c.width : w).toDataURL('image/jpeg', q); if (out.length < 46000) break; w = Math.round(w * .88); q = Math.max(.5, q - .05); }
+  return out;
+}
+async function driveUrl(id) {
+  const urls = ['https://lh3.googleusercontent.com/d/' + id + '=w1200', 'https://drive.google.com/thumbnail?id=' + id + '&sz=w1200'];
+  for (const wait of [0, 2500, 6000]) {
+    if (wait) await new Promise(r => setTimeout(r, wait));
+    for (const u of urls) if (await probe(u, 8000)) return u;
+  }
+  return '';
+}
+async function saveCover(id, canvas, quiet) {
+  const b = byId(id); if (!b) return;
+  const small = smallCover(canvas);
+  Object.assign(b, { couverture: small, verifie: 'scan' }); save(); render(); refreshFiche(); renderTriIfOpen();
+  if (!quiet) toast('Couverture enregistrée');
+  let url = '';
+  try {
+    const big = sizedCanvas(canvas, 1500).toDataURL('image/jpeg', .87);
+    const r = await call('upload', [big.split(',')[1], (b.titre + (b.tome ? ' ' + b.tome : '')).slice(0, 80)]);
+    if (r && r.id) url = await driveUrl(r.id);
+  } catch (e) {}
+  if (!byId(id)) return;
+  patch(id, { couverture: url || small, verifie: 'scan' });
+}
+function scanFor(b, extra) {
+  if (!b) return;
+  if (!sheet.hidden) closeSheet();
+  Scan.open(Object.assign({ title: b.titre + (b.tome ? ' · ' + (/^\d/.test(b.tome) ? 'tome ' : '') + b.tome : ''), subtitle: b.auteur || '', onDone: c => saveCover(b.id, c) }, extra || {}));
+}
+
+/* ---------- Recherche automatique pour tous les livres sans couverture ---------- */
+const AF = { run: false, done: 0, total: 0, found: 0 };
+async function autoFill() {
+  const list = S.books.filter(b => covState(b) === 'missing');
+  if (!list.length) return toast('Tous tes livres ont déjà une couverture.');
+  Object.assign(AF, { run: true, done: 0, total: list.length, found: 0 }); render();
+  let ops = [];
+  const send = () => { if (ops.length) { enqueue('batch', [ops]); ops = []; } };
+  const worker = async () => {
+    while (AF.run && list.length) {
+      const b = list.shift();
+      const cs = await findCovers(b), best = cs[0];
+      if (best && best.score >= 0.95 && covState(b) === 'missing' && byId(b.id)) {
+        const f = { couverture: best.couverture, verifie: '' }; if (best.isbn && !b.isbn) f.isbn = best.isbn;
+        Object.assign(b, f); ops.push({ a: 'update', args: [b.id, f] }); AF.found++;
+        if (ops.length >= 12) send();
+      }
+      AF.done++; afProgress();
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  send(); save();
+  const stopped = !AF.run; AF.run = false; render();
+  toast((stopped ? 'Recherche arrêtée : ' : 'Terminé : ') + AF.found + ' couverture' + (AF.found > 1 ? 's' : '') + ' trouvée' + (AF.found > 1 ? 's' : '') + '. Passe-les en revue dans le tri.');
+}
+function afProgress() {
+  const m = $('#afm'), t = $('#aft'); if (!m || !t) return;
+  m.style.width = (AF.done / Math.max(1, AF.total) * 100) + '%';
+  t.textContent = AF.done + ' sur ' + AF.total + ' · ' + AF.found + ' trouvée' + (AF.found > 1 ? 's' : '');
+}
+
+/* ---------- Écran « Couvertures » ---------- */
+const COVLAB = { ok: 'propres', check: 'à vérifier', photo: 'anciennes photos', missing: 'sans couverture', none: 'sans image voulue' };
+const COVCOL = { ok: 'var(--ink)', check: 'var(--acc)', photo: 'var(--warm)', missing: 'var(--faint)', none: 'var(--line)' };
+function covCounts() { const c = { ok: 0, check: 0, photo: 0, missing: 0, none: 0 }; S.books.forEach(b => c[covState(b)]++); return c; }
+function triQueue(kind) {
+  const order = { check: 0, photo: 1, missing: 2 };
+  return S.books.filter(b => kind === 'all' ? order[covState(b)] != null : covState(b) === kind)
+    .sort((a, b) => (order[covState(a)] - order[covState(b)]) || norm(a.titre).localeCompare(norm(b.titre)) || tsort(a.tome).localeCompare(tsort(b.tome)))
+    .map(b => b.id);
+}
+function nudgeHTML() {
+  const c = covCounts(), n = c.check + c.photo + c.missing; if (!n || !S.books.length) return '';
+  const sample = S.books.filter(b => covState(b) !== 'ok' && okCover(b.couverture)).slice(0, 3);
+  return `<button class="nudge" data-act="covers">${sample.length ? `<span class="stackmini">${sample.map(b => coverHTML(b)).join('')}</span>` : ''}<span style="flex:1;margin-left:${sample.length ? 12 : 0}px"><b>Couvertures à arranger</b><span>${n} livre${n > 1 ? 's' : ''} : ${[c.missing && c.missing + ' sans', c.photo && c.photo + ' en photo', c.check && c.check + ' à vérifier'].filter(Boolean).join(', ')}</span></span><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>`;
+}
+function renderCovers() {
+  const c = covCounts(), tot = S.books.length || 1, todo = c.check + c.photo + c.missing;
+  const sec = (k, title, help) => {
+    const ids = triQueue(k); if (!ids.length) return '';
+    return `<h2>${title} <span style="color:var(--faint);font-weight:500">${ids.length}</span></h2><p class="hint">${help}</p><div class="minigrid">${ids.map(id => { const b = byId(id); return bookHTML(b, { act: 'tri' }).replace('data-act="tri"', `data-act="tri" data-v="all"`); }).join('')}</div>`;
+  };
+  app.innerHTML = header('Couvertures', `<button class="round" data-act="covclose" aria-label="Fermer"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`) +
+    `<p class="sub">${c.ok} sur ${S.books.length} sont propres <span id="sync" class="sync"></span></p>` +
+    `<div class="covbar">${['ok', 'check', 'photo', 'missing', 'none'].map(k => c[k] ? `<i style="width:${c[k] / tot * 100}%;background:${COVCOL[k]}"></i>` : '').join('')}</div>` +
+    `<div class="covleg">${['ok', 'check', 'photo', 'missing', 'none'].filter(k => c[k]).map(k => `<span style="--c:${COVCOL[k]}"><b>${c[k]}</b> ${COVLAB[k]}</span>`).join('')}</div>` +
+    (c.missing || AF.run ? `<div class="covact"><b>1. Recherche automatique</b><p>${AF.run ? 'Je cherche sur Google Books, Open Library et Amazon. Tu peux continuer à utiliser l\'appli.' : `Je cherche une couverture pour ${c.missing > 1 ? `les ${c.missing} livres qui n'en ont pas` : 'le livre qui n\'en a pas'}, et je garde la plus sûre. Tu vérifies ensuite.`}</p>
+      ${AF.run ? `<div class="meter"><i id="afm" style="width:${AF.done / Math.max(1, AF.total) * 100}%"></i></div><p id="aft" class="msg"></p>` : ''}
+      <div class="btns"><button class="btn${AF.run ? ' alt' : ''}" data-act="autofill">${AF.run ? 'Arrêter' : 'Lancer la recherche'}</button></div></div>` : '') +
+    (todo ? `<div class="covact"><b>${c.missing || AF.run ? '2. ' : ''}Tri, livre par livre</b><p>Pour chaque livre : garde la couverture, choisis-en une meilleure, ou scanne le livre. Les meilleures images sont proposées en premier.</p>
+      <div class="btns"><button class="btn" data-act="tristart">Commencer le tri (${todo})</button></div></div>`
+      : `<div class="empty"><b>Tout est propre</b>Chaque livre a une couverture validée. Pour en changer une, ouvre le livre puis « Changer la couverture ».</div>`) +
+    sec('check', 'À vérifier', 'Trouvées automatiquement : un coup d\'œil suffit.') +
+    sec('photo', 'Tes anciennes photos', 'À remplacer par une image propre ou un scan.') +
+    sec('missing', 'Sans couverture', 'Rien trouvé pour l\'instant : un scan fera l\'affaire.') +
+    `<h2>Bien scanner</h2><p class="hint" style="font-size:14px;line-height:1.5">Pose le livre à plat sur un fond uni et plus sombre que lui (table, parquet, tissu), près d'une fenêtre, sans flash. Tiens le téléphone bien au-dessus : l'appli trouve les bords, redresse l'image et corrige la lumière. Tu peux aussi importer une image ou un PDF que tu as trouvé.</p>`;
+  afProgress();
+}
+
+/* ---------- Le tri ---------- */
+let T = null;
+function openTri(queue, i) {
+  if (!queue.length) return toast('Rien à trier.');
+  T = { queue, i: i || 0, sel: null };
+  const el = document.createElement('div'); el.className = 'tri'; document.body.appendChild(el); document.body.style.overflow = 'hidden';
+  history.pushState({ o: 'tri' }, '');
+  drawTri();
+}
+function closeTri(fromPop) {
+  const el = $('.tri'); if (!el) return;
+  el.remove(); $('.tri-bar') && $('.tri-bar').remove(); T = null; document.body.style.overflow = '';
+  if (!fromPop && history.state && history.state.o === 'tri') goBack();
+  render();
+}
+function renderTriIfOpen() { if (T && $('.tri')) drawTri(); }
+function drawTri() {
+  const el = $('.tri'); if (!el || !T) return;
+  const b = byId(T.queue[T.i]);
+  if (!b) return triNext();
+  const st = covState(b), has = okCover(b.couverture);
+  const id = b.id;
+  const tileCov = (r, v, tag, foot) => `<button class="tile${T.sel === v ? ' sel' : ''}" data-act="tsel" data-v="${v}">${coverHTML({ titre: b.titre, tome: b.tome, auteur: b.auteur, couverture: r }, tag ? `<span class="tag">${tag}</span>` : '')}<small>${foot}</small></button>`;
+  const cands = T.cands && T.cands.id === id ? T.cands.list : null;
+  if (T.sel == null && has && st !== 'photo') T.sel = 'cur';
+  el.innerHTML = `<div class="in">
+    <div class="tri-top"><button class="back" style="color:var(--ink)" data-act="tclose"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>Couvertures</button><span class="tri-n">${T.i + 1} sur ${T.queue.length}</span></div>
+    <span class="tri-state">${{ check: 'Trouvée automatiquement', photo: 'Ancienne photo', missing: 'Sans couverture', ok: 'Propre', none: 'Sans image' }[st]}</span>
+    <h1>${esc(b.titre)}</h1><p class="fmeta">${esc([b.tome ? 'Tome ' + b.tome : '', b.auteur, b.statut === 'wishlist' ? 'envie' : b.lieu].filter(Boolean).join(' · '))}</p>
+    <div class="tiles">
+      ${has ? tileCov(b.couverture, 'cur', 'Actuelle', '<span>Garder</span>') : ''}
+      ${cands ? cands.map((r, k) => tileCov(r.couverture, String(k), '', `<span>${esc(r.src || '')}</span>${r.w >= 400 ? '<em>HD</em>' : ''}`)).join('') : '<div class="tile"><div class="ph load"></div><small>Recherche…</small></div><div class="tile"><div class="ph load"></div><small>&nbsp;</small></div>'}
+      <button class="tile" data-act="tscan"><div class="ph"><svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 12h8"/></svg>Scanner</div><small>Avec la caméra</small></button>
+      <label class="tile file"><div class="ph"><svg viewBox="0 0 24 24"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5"/><path d="M5 14v5h14v-5"/></svg>Importer</div><small>Image ou PDF</small><input type="file" id="t-file" accept="image/*,application/pdf"></label>
+    </div>
+    ${cands && !cands.length ? '<p class="msg">Aucune image trouvée en ligne pour ce livre. Le scan est la meilleure option.</p>' : ''}
+  </div>`;
+  if (!$('.tri-bar')) document.body.insertAdjacentHTML('beforeend', '<div class="tri-bar"></div>');
+  triBar();
+  if (!cands) findCovers(b).then(list => { if (T && T.queue[T.i] === id) { T.cands = { id, list }; if (T.sel == null && list[0] && !has) T.sel = '0'; drawTri(); } });
+  // On prépare les deux suivants pendant que tu choisis.
+  T.queue.slice(T.i + 1, T.i + 3).forEach(n => { const x = byId(n); if (x) findCovers(x); });
+}
+function triBar() {
+  const bar = $('.tri-bar'); if (!bar || !T) return;
+  const label = T.sel === 'cur' ? 'Garder celle-ci' : T.sel != null ? 'Prendre celle-ci' : 'Choisis une image';
+  bar.innerHTML = `${T.i > 0 ? '<button class="btn line" data-act="tprev" style="flex:0 0 auto">Précédent</button>' : ''}<button class="btn alt" data-act="tskip">Plus tard</button><button class="btn" data-act="tok"${T.sel == null ? ' disabled style="opacity:.4"' : ''}>${label}</button>`;
+}
+function triApply() {
+  if (!T || T.sel == null) return;
+  const b = byId(T.queue[T.i]); if (!b) return triNext();
+  if (T.sel === 'cur') patch(b.id, { verifie: /^data:/.test(b.couverture) ? 'garde' : 'oui' });
+  else {
+    const r = T.cands && T.cands.list[+T.sel]; if (!r) return;
+    const f = { couverture: r.couverture, verifie: 'oui' }; if (r.isbn && !b.isbn) f.isbn = r.isbn;
+    patch(b.id, f);
+  }
+  triNext();
+}
+function triNext() {
+  if (!T) return;
+  T.i++; T.sel = null; T.cands = null;
+  if (T.i >= T.queue.length) { closeTri(); toast('Tri terminé'); return; }
+  $('.tri') && $('.tri').scrollTo(0, 0);
+  drawTri();
+}
+function triScan(file) {
+  if (!T) return;
+  const b = byId(T.queue[T.i]); if (!b) return;
+  scanFor(b, { file, subtitle: (T.i + 1) + ' sur ' + T.queue.length, onDone: c => { saveCover(b.id, c, true); toast('Scan enregistré'); triNext(); } });
 }
 
 /* ---------- Modifier ---------- */
@@ -672,6 +921,22 @@ document.addEventListener('click', async e => {
     case 'sclose': return closeSheet();
     case 'cpick': { const r = covS.res[+v]; closeSheet(); const f = { couverture: r.couverture, verifie: 'oui' }; if (r.isbn && !byId(covS.id).isbn) f.isbn = r.isbn; tintOf(Object.assign({}, byId(covS.id), f)); return patch(covS.id, f, 'Couverture changée'); }
     case 'cnone': closeSheet(); return patch(covS.id, { couverture: 'aucune' }, 'Couverture retirée');
+    case 'cscan': return scanFor(byId(covS.id));
+    case 'ascan': {
+      Object.assign(addS.pick, { titre: $('#a-t').value.trim(), tome: $('#a-to').value.trim(), auteur: $('#a-au').value.trim(), type: $('#a-ty').value });
+      return Scan.open({ title: addS.pick.titre || 'Nouveau livre', subtitle: 'Couverture', onDone: c => { addS.scan = c; addS.pick.couverture = smallCover(c); drawAdd(); } });
+    }
+    case 'covers': S.tab = 'covers'; window.scrollTo(0, 0); return render();
+    case 'covclose': S.tab = 'lib'; window.scrollTo(0, 0); return render();
+    case 'autofill': return AF.run ? (AF.run = false) : autoFill();
+    case 'tristart': return openTri(triQueue(t.dataset.v || 'all'), 0);
+    case 'tri': { const q = triQueue(t.dataset.v || 'all'); return openTri(q, Math.max(0, q.indexOf(id))); }
+    case 'tsel': T.sel = v; document.querySelectorAll('.tile').forEach(x => x.classList.toggle('sel', x.dataset.v === v)); return triBar();
+    case 'tok': return triApply();
+    case 'tskip': return triNext();
+    case 'tprev': if (T.i > 0) { T.i--; T.sel = null; drawTri(); } return;
+    case 'tclose': return closeTri();
+    case 'tscan': return triScan();
     case 'astat': addS.statut = v; return drawAdd();
     case 'alieu': addS.lieu = v; return drawAdd();
     case 'apick': { const r = Object.assign({}, addS.res[+v]); const s = splitTome(r.titre); if (!r.tome) Object.assign(r, s); addS.pick = r; return drawAdd(); }
@@ -680,8 +945,8 @@ document.addEventListener('click', async e => {
     case 'asave': {
       const titre = $('#a-t').value.trim(); if (!titre) return;
       const row = addLocal({ titre, tome: $('#a-to').value.trim(), auteur: $('#a-au').value.trim(), type: $('#a-ty').value, statut: addS.statut,
-        lieu: addS.statut === 'wishlist' ? '' : addS.lieu || 'Strasbourg', couverture: addS.pick.couverture || '', isbn: addS.pick.isbn || '' });
-      closeSheet(); toast(addS.statut === 'wishlist' ? 'Ajouté à tes envies' : 'Ajouté à ' + row.lieu, () => removeLocal(row.id)); return;
+        lieu: addS.statut === 'wishlist' ? '' : addS.lieu || 'Strasbourg', couverture: addS.pick.couverture || '', isbn: addS.pick.isbn || '', verifie: addS.scan ? 'scan' : 'oui' });
+      closeSheet(); if (addS.scan) saveCover(row.id, addS.scan, true); toast(addS.statut === 'wishlist' ? 'Ajouté à tes envies' : 'Ajouté à ' + row.lieu, () => removeLocal(row.id)); return;
     }
     case 'seradd': { const g = groupsOf(S.books).find(x => x.key === t.dataset.key); closeSheet(); const nums = g.books.map(x => tomeNum(x.tome)).filter(n => n != null);
       return openAdd({ q: g.first.titre + ' ' + (nums.length ? Math.max(...nums) + 1 : ''), statut: 'possede', type: g.first.type }); }
@@ -730,10 +995,8 @@ document.addEventListener('change', async e => {
       else addS.res.forEach(r => r.isbn = r.isbn || code);
     } catch (err) { addS.msg = 'Image illisible.'; drawAdd(); }
   }
-  if (t.id === 'c-photo' && t.files[0]) {
-    try { const d = await shrink(t.files[0]); closeSheet(); delete tints[d.slice(0, 120) + d.length]; patch(covS.id, { couverture: d, verifie: 'oui' }, 'Photo enregistrée'); }
-    catch (err) { covS.msg = 'Photo illisible.'; drawCover(); }
-  }
+  if (t.id === 'c-file' && t.files[0]) { const f = t.files[0], x = byId(covS.id); t.value = ''; return scanFor(x, { file: f }); }
+  if (t.id === 't-file' && t.files[0]) { const f = t.files[0]; t.value = ''; return triScan(f); }
 });
 document.addEventListener('submit', e => {
   e.preventDefault();
@@ -748,5 +1011,6 @@ if (c) { history.replaceState(null, '', location.pathname); S.cfg = c; store.set
 render();
 if (S.cfg) refresh();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
-window.__bib = { S, VERSION };
+if (window.Scan) Scan.back = goBack;
+window.__bib = { S, VERSION, covState, findCovers, scoreCand };
 })();
