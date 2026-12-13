@@ -2,6 +2,9 @@
  * Ma bibliothèque v4 : le Google Sheet sert de base de données à l'appli web.
  * Ce script ne fait plus que lire et écrire dans l'onglet « Livres », protégé par une clé secrète.
  *
+ * v4.3 : deux colonnes en plus (emplacement, edition) et le statut des séries. Après avoir collé ce fichier :
+ * Déployer > Gérer les déploiements > crayon > Version : Nouvelle version > Déployer (le lien ne change pas).
+ *
  * v4.1 : les couvertures scannées sont rangées en haute qualité dans un dossier de ton Google Drive
  * (« Ma bibliothèque · couvertures »). Après avoir collé ce fichier : exécuter autoriserDrive une fois,
  * puis Gérer les déploiements > crayon > Version : Nouvelle version > Déployer (le lien ne change pas).
@@ -16,7 +19,10 @@
 const SHEET = 'Livres';
 // Les 14 premières colonnes sont celles de la v3 (inchangées) ; la v4 ajoute les suivantes.
 const COLS = ['id', 'titre', 'tome', 'auteur', 'type', 'lieu', 'statut', 'couverture', 'ajoute_le', 'note', 'isbn', 'verifie', 'lecture', 'etoiles',
-  'lectures', 'phrase', 'achat', 'modifie_le'];
+  'lectures', 'phrase', 'achat', 'modifie_le',
+  // v4.3
+  'emplacement', 'edition'];
+const VERSION = '4.3';
 const SITE = 'https://benjaminroyermuller.github.io/Biblioth-que-/';
 
 /* ---------- API ---------- */
@@ -37,7 +43,7 @@ function api_(key, action, args) {
   const real = PropertiesService.getScriptProperties().getProperty('API_KEY');
   if (!real || key !== real) return json_({ ok: false, error: 'Clé refusée' });
   const fns = { data: getData, add: addBook, update: updateBook, remove: deleteBook, restore: restoreBook,
-                search: searchCovers, isbn: lookupIsbn, ignore: ignoreSuggestion, batch: batch_, upload: uploadCover };
+                search: searchCovers, isbn: lookupIsbn, ignore: ignoreSuggestion, batch: batch_, upload: uploadCover, series: setSeries };
   if (!fns[action]) return json_({ ok: false, error: 'Action inconnue : ' + action });
   const lock = LockService.getScriptLock();
   try {
@@ -153,7 +159,9 @@ function getBooks() {
 }
 
 function getData() {
-  return { books: getBooks(), ignored: JSON.parse(PropertiesService.getScriptProperties().getProperty('IGNORED') || '[]'), at: now_() };
+  const props = PropertiesService.getScriptProperties();
+  return { books: getBooks(), ignored: JSON.parse(props.getProperty('IGNORED') || '[]'),
+           series: JSON.parse(props.getProperty('SERIES') || '{}'), v: VERSION, at: now_() };
 }
 
 function clean_(k, v) {
@@ -210,6 +218,16 @@ function ignoreSuggestion(key) {
   if (list.indexOf(key) < 0) list.push(key);
   props.setProperty('IGNORED', JSON.stringify(list.slice(-300)));
   return list;
+}
+
+/** v4.3 : ce que tu sais d'une série (en cours ou terminée, nombre de tomes parus). */
+function setSeries(key, info) {
+  const props = PropertiesService.getScriptProperties();
+  const all = JSON.parse(props.getProperty('SERIES') || '{}');
+  if (!info || (!info.s && !info.n)) delete all[key];
+  else all[String(key).slice(0, 120)] = { s: info.s === 'finie' ? 'finie' : info.s === 'encours' ? 'encours' : '', n: Math.max(0, Math.min(999, +info.n || 0)) };
+  props.setProperty('SERIES', JSON.stringify(all));
+  return all;
 }
 
 /* ---------- Couvertures (secours si le téléphone n'arrive pas à chercher lui-même) ---------- */
