@@ -1,7 +1,8 @@
 // Garde l'appli disponible hors ligne. Les données passent toujours par le réseau (et le cache local de l'appli).
+// v4.5 : étiquettes et filtres, records, achats détaillés.
 // v4.4 : vue par les tranches, vitrine, dédicace (pas de changement du script Google).
 // v4.3 : les couvertures de tes livres sont aussi gardées sur le téléphone (librairie sans réseau, métro).
-const V = 'bib-v4.4.0';
+const V = 'bib-v4.5.0';
 const COVERS = 'bib-covers';
 const SHELL = ['./', 'index.html', 'style.css', 'scan.js', 'isbn.js', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL))); self.skipWaiting(); });

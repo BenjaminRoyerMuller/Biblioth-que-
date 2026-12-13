@@ -2,6 +2,9 @@
  * Ma bibliothèque v4 : le Google Sheet sert de base de données à l'appli web.
  * Ce script ne fait plus que lire et écrire dans l'onglet « Livres », protégé par une clé secrète.
  *
+ * v4.5 : une colonne en plus (etiquettes : « Label 619, Jeunesse »). Après avoir collé ce fichier :
+ * Déployer > Gérer les déploiements > crayon > Version : Nouvelle version > Déployer (le lien ne change pas).
+ *
  * v4.3 : deux colonnes en plus (emplacement, edition) et le statut des séries. Après avoir collé ce fichier :
  * Déployer > Gérer les déploiements > crayon > Version : Nouvelle version > Déployer (le lien ne change pas).
  *
@@ -21,8 +24,10 @@ const SHEET = 'Livres';
 const COLS = ['id', 'titre', 'tome', 'auteur', 'type', 'lieu', 'statut', 'couverture', 'ajoute_le', 'note', 'isbn', 'verifie', 'lecture', 'etoiles',
   'lectures', 'phrase', 'achat', 'modifie_le',
   // v4.3
-  'emplacement', 'edition'];
-const VERSION = '4.3';
+  'emplacement', 'edition',
+  // v4.5
+  'etiquettes'];
+const VERSION = '4.5';
 const SITE = 'https://benjaminroyermuller.github.io/Biblioth-que-/';
 
 /* ---------- API ---------- */
