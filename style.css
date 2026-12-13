@@ -22,7 +22,7 @@ h1,h2,h3,p{margin:0}
 /* ---------- Structure ---------- */
 #app{padding:calc(var(--safe-t) + 18px) 0 calc(var(--safe-b) + 110px);max-width:1100px;margin:0 auto}
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 20px}
-.top h1{font-size:34px;line-height:1.05;font-weight:800;letter-spacing:-.8px}
+.top h1{font-size:clamp(26px,7.4vw,34px);line-height:1.05;font-weight:800;letter-spacing:-.8px}
 .sub{padding:4px 20px 0;color:var(--mut);font-size:15px}
 .round{width:44px;height:44px;border:0;border-radius:22px;background:var(--soft);display:flex;align-items:center;justify-content:center;flex:none}
 .round svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
@@ -290,3 +290,71 @@ textarea{resize:vertical}
 .minigrid .book .ttl,.minigrid .book .au{display:none}
 @media(min-width:700px){.minigrid{grid-template-columns:repeat(auto-fill,minmax(84px,1fr))}}
 .cov .tag{position:absolute;left:4px;top:4px;z-index:2;font-size:10px;font-weight:700;padding:1px 6px;border-radius:7px;background:rgba(0,0,0,.6);color:#fff}
+/* ================= v4.3 : deux bibliothèques ================= */
+.hbtns{display:flex;gap:8px;align-items:center}
+.round{position:relative;color:var(--ink)}
+.round em{position:absolute;top:-3px;right:-3px;min-width:19px;height:19px;padding:0 5px;border-radius:10px;background:var(--acc);color:#fff;font-size:11px;font-style:normal;font-weight:700;display:flex;align-items:center;justify-content:center}
+.shopbtn{min-height:40px;padding:0 14px;font-size:14px}
+.shopbtn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.top .sync+.shopbtn{margin-left:auto}
+.badge.done{background:var(--brass);color:#fff}
+.cov.ed{outline:1.5px solid var(--brass);outline-offset:2px}
+.edm{position:absolute;right:0;top:0;z-index:2;width:0;height:0;border-style:solid;border-width:0 18px 18px 0;border-color:transparent var(--brass) transparent transparent}
+.inbag{position:absolute;inset:0;z-index:2;box-shadow:inset 0 0 0 3px var(--acc);background:color-mix(in srgb,var(--acc) 14%,transparent)}
+.inbag::after{content:"";position:absolute;right:6px;top:6px;width:22px;height:22px;border-radius:11px;background:var(--acc) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/14px no-repeat}
+.choice{display:grid;grid-template-columns:1fr auto;column-gap:12px;align-items:center;width:100%;text-align:left;border:1px solid var(--line);background:none;border-radius:16px;padding:14px 16px;margin-top:12px;color:var(--ink)}
+.choice b{font-size:17px}
+.choice span{grid-row:2;color:var(--mut);font-size:14px;margin-top:2px;line-height:1.35}
+.choice svg{grid-row:1/3;grid-column:2;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.linkish{display:inline;color:var(--acc);text-decoration:underline;margin:0;font-size:inherit;cursor:pointer}
+.li.inv{align-items:flex-start}
+.li.inv input{min-height:38px;padding:6px 10px;font-size:15px;margin-bottom:6px}
+.li.inv .pair{gap:6px}
+.li.inv small{display:block}
+.li.inv .round svg{width:16px;height:16px}
+.res.also{grid-template-columns:repeat(auto-fill,minmax(78px,1fr))}
+.fiche .res .ttl,.fiche .res .au{color:#fff}
+.fiche .res .au{opacity:.7}
+
+/* Lecteur de codes-barres */
+.isbn .scan-stage video{object-fit:cover}
+.isbn-aim{position:absolute;left:11%;right:11%;top:33%;bottom:33%;border-radius:18px;border:2px solid rgba(255,255,255,.9);box-shadow:0 0 0 2000px rgba(0,0,0,.4);pointer-events:none;transition:border-color .2s}
+.isbn-aim i{position:absolute;left:6%;right:6%;top:50%;height:2px;background:#FF5A47;box-shadow:0 0 10px #FF5A47;animation:laser 1.4s ease-in-out infinite alternate}
+@keyframes laser{from{transform:translateY(-22px)}to{transform:translateY(22px)}}
+.isbn.hit .isbn-aim{border-color:#3DDC84;animation:hit .6s ease}
+.isbn.hit .isbn-aim i{background:#3DDC84;box-shadow:0 0 10px #3DDC84}
+@keyframes hit{0%{box-shadow:0 0 0 2000px rgba(30,160,90,.45)}100%{box-shadow:0 0 0 2000px rgba(0,0,0,.4)}}
+.isbn.nocam .isbn-aim{display:none}
+.isbn-photo{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:230px}
+.isbn-panel{padding:12px 16px calc(var(--safe-b) + 16px);background:#16171A;border-radius:22px 22px 0 0;min-height:150px}
+.isbn-empty{color:rgba(255,255,255,.72);font-size:14px;line-height:1.45;text-align:center;padding:14px 8px 18px}
+.isbn-strip{display:flex;gap:10px;padding:2px 0 14px}
+.isbn-it{width:calc(25% - 8px);flex:none;font-size:11px;line-height:1.25;color:rgba(255,255,255,.88)}
+.isbn-it img,.isbn-it i{display:block;width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:2px 4px 4px 2px;background:rgba(255,255,255,.1);margin-bottom:5px}
+.isbn-it span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.isbn-it small{display:block;color:#FFB59E;font-size:10px;margin-top:2px}
+.isbn-it.loading i,.isbn-it.loading img{animation:ipulse .8s ease-in-out infinite alternate}
+@keyframes ipulse{to{opacity:.35}}
+.isbn-row{display:flex;gap:10px;align-items:center}
+.isbn-lieu{flex:1;min-height:54px;border:1px solid rgba(255,255,255,.28);border-radius:27px;background:none;color:#fff;font-size:15px}
+.isbn .scan-big{margin:0;flex:1;border:0}
+.isbn .scan-big:disabled{opacity:.4}
+.verdict{display:flex;gap:14px;align-items:flex-start;color:#fff;padding-top:2px}
+.vcov{width:76px;flex:none}
+.vtxt{flex:1;min-width:0}
+.vhead{display:block;font-size:21px;font-weight:800;letter-spacing:-.3px;margin-bottom:4px}
+.verdict.own .vhead{color:#5BE59A}
+.verdict.wish .vhead{color:#F5C95A}
+.verdict.new .vhead{color:#A7B0FF}
+.verdict.load .vhead,.verdict.none .vhead{color:rgba(255,255,255,.7)}
+.vtxt b{display:block;font-size:15px;line-height:1.3}
+.vtxt small{display:block;color:rgba(255,255,255,.6);font-size:13px;margin-top:2px}
+.vtxt p{font-size:14px;line-height:1.4;margin-top:8px;color:rgba(255,255,255,.88)}
+.vtxt p b{display:inline;font-size:inherit}
+.vbtns{display:flex;gap:10px;margin-top:14px}
+.vbtns .btn{flex:1;min-height:50px}
+.isbn .btn{background:#fff;color:#0B0C0E}
+.isbn .btn.alt{background:rgba(255,255,255,.14);color:#fff}
+.vdone{margin-top:14px;padding:12px;border-radius:12px;background:rgba(61,220,132,.16);color:#C4F7DA;font-size:14px;text-align:center}
+.hbtns .round{width:40px;height:40px}
+.vbtns .btn{font-size:15px;padding:0 12px}
