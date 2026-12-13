@@ -114,7 +114,25 @@ function sheet_() {
   if (!sh) { sh = ss.insertSheet(SHEET); sh.setFrozenRows(1); }
   const head = sh.getRange(1, 1, 1, COLS.length).getValues()[0];
   if (head.join('|') !== COLS.join('|')) sh.getRange(1, 1, 1, COLS.length).setValues([COLS]).setFontWeight('bold');
+  tomeTexte_(sh);
   return sh;
+}
+
+// La colonne « tome » est du texte : sinon Google Sheets transforme « 2.1 » en date (2 janvier)
+// et l'appli croyait que la série avait des centaines de tomes. Répare aussi les tomes déjà abîmés.
+function tomeTexte_(sh) {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('TOME_TEXTE') === '1') return;
+  const col = COLS.indexOf('tome') + 1, n = sh.getLastRow() - 1;
+  const rg = sh.getRange(2, col, Math.max(sh.getMaxRows() - 1, 1), 1);
+  const vals = n > 0 ? sh.getRange(2, col, n, 1).getValues() : [];
+  rg.setNumberFormat('@');
+  if (n > 0) sh.getRange(2, col, n, 1).setValues(vals.map(r => [tomeStr_(r[0])]));
+  props.setProperty('TOME_TEXTE', '1');
+}
+
+function tomeStr_(v) {
+  return v instanceof Date ? Utilities.formatDate(v, 'Europe/Paris', 'd.M') : String(v);
 }
 
 function now_() { return Utilities.formatDate(new Date(), 'Europe/Paris', "yyyy-MM-dd'T'HH:mm:ss"); }
@@ -126,7 +144,7 @@ function rows_(sh) {
 
 function toBook_(r) {
   const o = {};
-  COLS.forEach((c, i) => o[c] = r[i] instanceof Date ? Utilities.formatDate(r[i], 'Europe/Paris', 'yyyy-MM-dd') : String(r[i]));
+  COLS.forEach((c, i) => o[c] = c === 'tome' ? tomeStr_(r[i]) : r[i] instanceof Date ? Utilities.formatDate(r[i], 'Europe/Paris', 'yyyy-MM-dd') : String(r[i]));
   return o;
 }
 
