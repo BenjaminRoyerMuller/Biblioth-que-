@@ -472,3 +472,48 @@ textarea{resize:vertical}
 .lb p{color:#ECEDEF;font-family:var(--voice);font-style:italic;font-size:17px;line-height:1.35;text-align:center;max-width:520px}
 .lb span{color:rgba(255,255,255,.45);font-size:13px}
 @media(max-width:420px){.places{gap:16px}.places button{font-size:14.5px}.places span{margin-left:3px}}
+
+/* ---------- v4.5 : filtres par type et étiquettes ---------- */
+.chips{display:flex;gap:8px;align-items:center;padding:12px 20px 2px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 13px;border-radius:18px;border:1px solid var(--line);background:var(--bg);font-size:14px;color:var(--ink);white-space:nowrap}
+.chip span{color:var(--faint);font-size:12.5px;font-variant-numeric:tabular-nums}
+.chip.on{background:var(--ink);border-color:var(--ink);color:var(--bg);font-weight:700}
+.chip.on span{color:var(--bg);opacity:.7}
+.chip.clr{width:36px;padding:0;justify-content:center;background:var(--soft);border-color:transparent}
+.chip.clr svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round}
+.chip.add{border-style:dashed;color:var(--mut)}
+.csep{flex:none;width:1px;height:20px;background:var(--line);margin:0 2px}
+.fcount{color:var(--mut)}
+/* Fiche */
+.ftags{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.ftag{border:0;border-radius:14px;min-height:30px;padding:0 11px;font-size:13.5px;background:rgba(255,255,255,.16);color:#fff}
+.ftag.add{background:none;border:1px dashed rgba(255,255,255,.45);color:rgba(255,255,255,.85)}
+.kvb{border:0;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);color:#fff;border-radius:10px;min-height:40px;padding:6px 10px;max-width:64%;text-align:right;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Panneau des étiquettes */
+.tgnew{display:flex;gap:8px;margin-top:16px}
+.tgnew input{flex:1}
+.tgnew .btn{flex:none;min-height:46px}
+.tgset{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.tgdot{width:44px;aspect-ratio:2/3;flex:none;border-radius:3px;background:var(--soft);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px;color:var(--mut)}
+.li svg{width:18px;height:18px;flex:none;fill:none;stroke:var(--faint);stroke-width:2;stroke-linecap:round}
+.li .stackmini{display:flex;flex:none;width:58px}
+.li .stackmini .cov{width:28px;margin-right:-13px;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.tgtop{margin:-4px -8px 0}
+.back.dark{color:var(--acc)}
+.li.pk .cov{width:36px}
+.li.pk .ck{width:24px;height:24px;flex:none;border-radius:12px;border:1.5px solid var(--line)}
+.li.pk.on .ck{border-color:var(--acc);background:var(--acc) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/14px no-repeat}
+.li.pk.on .ck.half{background:var(--acc) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M6 12h12'/%3E%3C/svg%3E") center/14px no-repeat}
+.tgbar{position:sticky;bottom:calc(-24px - var(--safe-b));margin:12px -20px calc(-24px - var(--safe-b));padding:12px 20px calc(var(--safe-b) + 16px);background:var(--bg);border-top:1px solid var(--line);display:flex;gap:10px}
+.tgbar .btn:first-child{flex:1}
+/* Records */
+.recs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;padding:12px 20px 0}
+.rec{display:flex;gap:10px;align-items:center;text-align:left;border:0;border-radius:14px;background:var(--soft);padding:10px 12px;min-height:76px}
+.rec .cov{width:34px;flex:none}
+.rec span{display:block;font-size:12px;color:var(--mut);line-height:1.2}
+.rec b{display:block;font-size:19px;font-weight:800;letter-spacing:-.3px;line-height:1.2;margin-top:2px}
+.rec small{display:block;font-size:12.5px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.search input[type=search]{border:0;background:none;padding:0;min-height:44px;border-radius:0}
+.rec .cov .face span,.rec .cov .face small,.stackmini .cov .face span,.stackmini .cov .face small,.li.pk .cov .face small{display:none}
+.li.pk .cov .face span{font-size:7px;line-height:1.1}
