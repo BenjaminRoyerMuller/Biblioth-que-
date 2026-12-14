@@ -1,7 +1,7 @@
 /* Ma bibliothèque v4 — appli web, données dans le Google Sheet via Apps Script. */
 (() => {
 'use strict';
-const VERSION = '4.6.0';
+const VERSION = '4.7.0';
 
 /* ================= Outils ================= */
 const $ = s => document.querySelector(s);
@@ -77,10 +77,15 @@ const S = {
                                               // champs en attente d'un script à jour : { id: { champ: valeur } }
   prefs: store.get('prefs', {}),              // réglages gardés dans le script : objectif, étiquettes vides…
   prefsDirty: store.get('prefsDirty', false),
-  guest: false                                // lien visiteur : lecture seule
+  guest: false,                               // lien visiteur : lecture seule
+  // v4.7 : disques
+  albums: store.get('albums', []),            // les lignes de type « Album », à part des livres
+  coll: store.get('coll', 'livres'),          // collection affichée : 'livres' ou 'disques'
+  aview: store.get('aview', 'bac'),           // disques : 'bac' ou 'mur'
+  agenre: ''                                  // filtre de genre ('' = tous, '__wish' = à écouter)
 };
 const tints = store.get('tints', {});
-const byId = id => S.books.find(b => b.id === id);
+const byId = id => S.books.find(b => b.id === id) || S.albums.find(b => b.id === id);
 const owned = () => S.books.filter(b => b.statut !== 'wishlist');
 const wishes = () => S.books.filter(b => b.statut === 'wishlist');
 const lieux = () => { const s = new Set(['Strasbourg', 'Levallois']); owned().forEach(b => b.lieu && s.add(b.lieu)); return [...s]; };
@@ -107,7 +112,7 @@ async function call(a, args) {
   if (!j.ok) { const e = new Error(j.error || 'Erreur'); e.server = true; throw e; }
   return j.result;
 }
-function save() { store.set('books', S.books); store.set('queue', S.queue); }
+function save() { store.set('books', S.books); store.set('albums', S.albums); store.set('queue', S.queue); }
 function enqueue(a, args) { if (S.guest) return; S.queue.push({ a, args }); save(); flush(); }
 let flushing = false, retry = null;
 async function flush() {
@@ -139,7 +144,7 @@ async function refresh() {
   if (S.queue.length) return;
   try {
     const d = await call('data');
-    S.books = (d.books || []).map(fixTome); S.ignored = d.ignored || []; S.online = true; S.loaded = true;
+    const all = (d.books || []).map(fixTome); S.albums = all.filter(b => b.type === 'Album'); S.books = all.filter(b => b.type !== 'Album'); S.ignored = d.ignored || []; S.online = true; S.loaded = true;
     mergePending(d.v);
     if (d.role === 'guest') S.guest = true;
     S.guestOn = !!d.guest;
@@ -150,7 +155,7 @@ async function refresh() {
       S.series = d.series;
     }
     S.srv = d.v || 'old';
-    store.set('books', S.books); store.set('ignored', S.ignored); store.set('series', S.series); store.set('srv', S.srv);
+    store.set('books', S.books); store.set('albums', S.albums); store.set('ignored', S.ignored); store.set('series', S.series); store.set('srv', S.srv);
     render(); warmCovers(); if (S.queue.length) { save(); flush(); }
   } catch (e) {
     S.online = false; S.loaded = true;
@@ -194,9 +199,11 @@ function addMany(list, extraOps) {
 }
 function removeLocal(id) {
   const b = byId(id); if (!b) return;
-  S.books = S.books.filter(x => x !== b); enqueue('remove', [id]);
+  const al = b.type === 'Album';
+  if (al) S.albums = S.albums.filter(x => x !== b); else S.books = S.books.filter(x => x !== b);
+  enqueue('remove', [id]);
   closeFiche(); render();
-  toast('« ' + b.titre + ' » supprimé', () => { S.books.push(b); enqueue('restore', [b]); render(); });
+  toast('« ' + b.titre + ' » supprimé', () => { (al ? S.albums : S.books).push(b); enqueue('restore', [b]); render(); });
 }
 
 /* ================= Couvertures ================= */
@@ -327,12 +334,13 @@ function libList() {
 const dedSearch = b => { const d = dedOf(b); return d ? 'dedicace dedicacee ' + (d.par || '') + ' ' + (d.ou || '') + ' ' + monthText(d.q) : ''; };
 const scriptOld = () => S.srv === 'old' && S.online;
 function renderLib() {
+  if (S.coll === 'disques') return renderDisques();
   const mine = owned();
   const reading = mine.filter(current).sort((a, b) => (current(b).d || '').localeCompare(current(a).d || ''));
   const counts = {}; mine.forEach(b => counts[b.lieu || '?'] = (counts[b.lieu || '?'] || 0) + 1);
   const q = norm(S.q), list = libList();
   const lev = counts.Levallois || 0, bag = S.valise.ids.filter(byId).length, vit = S.lieu === 'Vitrine';
-  app.innerHTML = header('Bibliothèque', `<div class="hbtns"><button class="round" data-act="scanmenu" aria-label="Scanner des livres">${IC.scan}</button><button class="round${bag ? ' dot' : ''}" data-act="valise" aria-label="Valise${bag ? ', ' + bag + ' livres' : ''}">${IC.bag}${bag ? `<em>${bag}</em>` : ''}</button><button class="round" data-act="search" aria-label="Rechercher">${IC.search}</button></div>`) +
+  app.innerHTML = collSwitch() + header('Bibliothèque', `<div class="hbtns"><button class="round" data-act="scanmenu" aria-label="Scanner des livres">${IC.scan}</button><button class="round${bag ? ' dot' : ''}" data-act="valise" aria-label="Valise${bag ? ', ' + bag + ' livres' : ''}">${IC.bag}${bag ? `<em>${bag}</em>` : ''}</button><button class="round" data-act="search" aria-label="Rechercher">${IC.search}</button></div>`) +
     `<p class="sub">${mine.length} livre${mine.length > 1 ? 's' : ''}${lev ? `, dont ${lev} à Levallois` : ''} <span id="sync" class="sync"></span></p>` +
     (S.guest ? `<p class="visit">Tu visites cette bibliothèque : touche un livre pour le voir de plus près.</p>` : '') +
     (S.searching ? `<div class="tools"><label class="search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" type="search" placeholder="Titre, auteur, série, étagère…" value="${esc(S.q)}" autocomplete="off" aria-label="Rechercher"></label><button class="btn alt" data-act="search">OK</button></div>` : '') +
@@ -497,7 +505,7 @@ function readConnect(s) {
 }
 function connect(cfg) {
   S.guest = !!cfg.guest; document.body.classList.toggle('guest', S.guest);
-  S.cfg = cfg; store.set('cfg', cfg); S.loaded = false; S.books = []; render(); refresh();
+  S.cfg = cfg; store.set('cfg', cfg); S.loaded = false; S.books = []; S.albums = []; render(); refresh();
 }
 function badKey() {
   toast('Ta clé n\'est plus valable : rouvre le lien de connexion.');
@@ -529,6 +537,7 @@ function drawFiche(keepScroll) {
   const b = byId(ficheId); if (!b) return closeFiche();
   let f = $('.fiche'), top = f ? f.scrollTop : 0;
   if (!f) { f = document.createElement('div'); f.className = 'fiche'; document.body.appendChild(f); document.body.style.overflow = 'hidden'; }
+  if (isAlbum(b)) { drawAlbum(f, b); if (S.guest) guestFiche(f); if (keepScroll) f.scrollTop = top; return ficheTint(f, b); }
   const rs = reads(b), cur = current(b), wish = b.statut === 'wishlist', n = starsOf(b);
   const fin = rs.filter(r => r.e === 'lu');
   const meta = [b.tome ? 'Tome ' + b.tome : '', b.auteur, wish ? 'dans tes envies' : b.lieu ? 'à ' + b.lieu + (b.emplacement ? ', ' + b.emplacement : '') : '', b.edition].filter(Boolean).join(' · ');
@@ -1095,7 +1104,7 @@ function download(name, text, type) {
 }
 function exportBooks(kind) {
   const d = today();
-  if (kind === 'json') return download('ma-bibliotheque-' + d + '.json', JSON.stringify({ version: VERSION, date: d, books: S.books, series: S.series }, null, 1), 'application/json');
+  if (kind === 'json') return download('ma-bibliotheque-' + d + '.json', JSON.stringify({ version: VERSION, date: d, books: S.books, albums: S.albums, series: S.series }, null, 1), 'application/json');
   const cols = ['titre', 'tome', 'auteur', 'type', 'statut', 'lieu', 'emplacement', 'edition', 'etiquettes', 'dedicace', 'isbn', 'etoiles', 'phrase', 'achat', 'ajoute_le', 'lecture', 'couverture'];
   const cell = v => { v = String(v == null ? '' : v); if (/^data:/.test(v)) v = '(photo)'; return /[";\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
   download('ma-bibliotheque-' + d + '.csv', '﻿' + [cols.join(';')].concat(S.books.map(b => cols.map(c => cell(c === 'dedicace' ? (dedOf(b) ? dedLine(dedOf(b)) : '') : b[c])).join(';'))).join('\n'), 'text/csv');
@@ -1103,7 +1112,7 @@ function exportBooks(kind) {
 /* Les couvertures sont gardées par le service hors ligne (sw.js), pour la librairie sans réseau. */
 function warmCovers(force) {
   if (!('serviceWorker' in navigator) || !navigator.serviceWorker.controller || !navigator.onLine) return;
-  const urls = [...new Set(S.books.map(b => b.couverture).concat(S.books.map(b => (dedOf(b) || {}).p)).filter(c => /^https:\/\//.test(c || '')))];
+  const urls = [...new Set(S.books.concat(S.albums).map(b => b.couverture).concat(S.books.map(b => (dedOf(b) || {}).p)).filter(c => /^https:\/\//.test(c || '')))];
   const sig = urls.length + ':' + urls.join('').length;
   if (!force && store.get('warmSig', '') === sig && Date.now() - store.get('warmAt', 0) < 3 * 864e5) return;
   navigator.serviceWorker.controller.postMessage({ t: 'covers', urls });
@@ -1596,7 +1605,7 @@ function setTagsMany(changes, msg) {
   if (msg) toast(msg, () => setTagsMany(before.map(x => ({ b: byId(x.id), tags: tagsOf({ etiquettes: x.v }) }))));
 }
 /* v4.6 : un champ que le script ne connaît pas encore reste sur le téléphone, puis part dès que le script est à jour. */
-const FIELD_MIN = { etiquettes: 4.5, pile: 4.6, etoiles: 4.6 };
+const FIELD_MIN = { etiquettes: 4.5, pile: 4.6, etoiles: 4.6, annee: 4.6, genre: 4.6, format: 4.6, ecoutes: 4.6, morceaux: 4.6 };
 function setPref(k, v) {
   S.prefs[k] = v; S.prefsDirty = true; store.set('prefs', S.prefs); store.set('prefsDirty', true);
   enqueue('prefs', [{ [k]: v }]);
@@ -1617,7 +1626,7 @@ function mergePending(v) {
   const ids = Object.keys(S.pend); if (!ids.length) return;
   const sv = parseFloat(v) || 0;
   ids.forEach(id => {
-    const b = S.books.find(x => x.id === id), f = S.pend[id];
+    const b = byId(id), f = S.pend[id];
     if (!b) { delete S.pend[id]; return; }
     const ready = {};
     Object.keys(f).forEach(k => {
@@ -2076,6 +2085,174 @@ async function guestStop() {
 }
 function deviceShare() { shareLink('Ma bibliothèque', 'Mon lien de connexion (privé)', linkFor('connexion', S.cfg.url, S.cfg.key)); }
 let undoFn = null, toastH;
+/* ================= v4.7 : Disques =================
+   Un album est une ligne du Sheet comme un livre, avec le type « Album ». Les colonnes en plus (annee, genre,
+   format, ecoutes, morceaux) sont créées par le script 4.6. Les albums vivent dans S.albums, à part des livres. */
+const isAlbum = b => !!b && b.type === 'Album';
+const AL = { i: 0, out: false };
+let ALA = null;
+const albums = () => S.albums.filter(a => a.statut !== 'wishlist');
+const listens = a => String((a && a.ecoutes) || '').split(/[,\s]+/).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x)).sort();
+const genreOf = a => String(a.genre || '').trim() || 'Sans genre';
+const whenText = d => d === today() ? 'aujourd\'hui' : d === addDays(today(), -1) ? 'hier' : 'le ' + fmtDate(d);
+function albumList() {
+  const g = S.agenre;
+  const l = g === '__wish' ? S.albums.filter(a => a.statut === 'wishlist') : albums().filter(a => !g || genreOf(a) === g);
+  return l.sort((a, b) => genreOf(a).localeCompare(genreOf(b), 'fr') || norm(a.auteur).localeCompare(norm(b.auteur)) || String(a.annee || '').localeCompare(String(b.annee || '')) || norm(a.titre).localeCompare(norm(b.titre)));
+}
+const sleeveHTML = a => `<span class="slv"><span class="sface" style="background:${hashColor(a.titre + '|' + a.auteur)}"><em>${esc(a.auteur)}</em><b>${esc(a.titre)}</b></span>${okCover(a.couverture) ? `<img src="${esc(a.couverture)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}</span>`;
+/* Une pochette introuvable (lien mort) laisse voir la pochette dessinée dessous. */
+document.addEventListener('error', e => { const t = e.target; if (t && t.tagName === 'IMG' && t.parentNode && t.parentNode.classList && t.parentNode.classList.contains('slv')) t.remove(); }, true);
+const collSwitch = () => S.guest && !S.albums.length ? '' : `<div class="csw" role="tablist"><button data-act="coll" data-v="livres" role="tab" aria-selected="${S.coll !== 'disques'}" class="${S.coll !== 'disques' ? 'on' : ''}">Livres</button><button data-act="coll" data-v="disques" role="tab" aria-selected="${S.coll === 'disques'}" class="${S.coll === 'disques' ? 'on' : ''}">Disques</button></div>`;
+const albumMeta = a => [a.auteur, a.annee, a.format].filter(Boolean).join(' · ');
+const discsReady = () => S.guest || !S.srv || !S.online || canDo(4.6);
+
+function renderDisques() {
+  const mine = albums(), wish = S.albums.length - mine.length, ym = today().slice(0, 7);
+  const month = S.albums.reduce((n, a) => n + listens(a).filter(d => d.startsWith(ym)).length, 0);
+  const genres = {}; mine.forEach(a => genres[genreOf(a)] = (genres[genreOf(a)] || 0) + 1);
+  if ((S.agenre === '__wish' && !wish) || (S.agenre && S.agenre !== '__wish' && !genres[S.agenre])) S.agenre = '';
+  const list = albumList(), gk = Object.keys(genres).sort((a, b) => a.localeCompare(b, 'fr'));
+  const icBac = '<svg viewBox="0 0 24 24"><rect x="5" y="9" width="14" height="11" rx="1"/><path d="M7 6h10M9 3h6"/></svg>', icMur = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg>';
+  app.innerHTML = collSwitch() + header('Disques', S.albums.length ? `<div class="vsw" role="group" aria-label="Affichage des disques"><button data-act="aview" data-v="bac" class="${S.aview !== 'mur' ? 'on' : ''}" aria-label="Bac" aria-pressed="${S.aview !== 'mur'}">${icBac}</button><button data-act="aview" data-v="mur" class="${S.aview === 'mur' ? 'on' : ''}" aria-label="Mur de pochettes" aria-pressed="${S.aview === 'mur'}">${icMur}</button></div>` : '') +
+    `<p class="sub">${mine.length} album${mine.length > 1 ? 's' : ''}${month ? ` · ${month} écoute${month > 1 ? 's' : ''} ce mois-ci` : ''} <span id="sync" class="sync"></span></p>` +
+    (!discsReady() ? `<button class="nudge" data-act="settings"><span style="flex:1"><b>Mets d'abord à jour le script Google</b><span>Les disques ont besoin de la version 4.6 du script pour être gardés dans ton Sheet.</span></span>${IC.chev}</button>` : '') +
+    (!S.albums.length ? `<div class="empty"><b>Ton bac est vide</b>Range ici les albums qui comptent pour toi, comme chez le disquaire. Tape un titre, la pochette arrive toute seule.${S.guest ? '' : '<div class="btns" style="justify-content:center"><button class="btn" data-act="aladd" style="flex:0 1 auto">Ajouter un premier album</button></div>'}</div>` :
+      `<div class="chips"><button class="chip${!S.agenre ? ' on' : ''}" data-act="agenre" data-v="">Tous <span>${mine.length}</span></button>${gk.length > 1 || gk[0] !== 'Sans genre' ? gk.map(g => `<button class="chip${S.agenre === g ? ' on' : ''}" data-act="agenre" data-v="${esc(g)}">${esc(g)} <span>${genres[g]}</span></button>`).join('') : ''}${wish ? `<button class="chip${S.agenre === '__wish' ? ' on' : ''}" data-act="agenre" data-v="__wish">À écouter <span>${wish}</span></button>` : ''}</div>` +
+      (list.length ? (S.aview === 'mur' ? `<div class="mur">${list.map(a => `<button class="malb" data-act="open" data-id="${esc(a.id)}">${sleeveHTML(a)}<b>${esc(a.titre)}</b><small>${esc(a.auteur)}</small></button>`).join('')}</div>` : `<div id="bac">${bacHTML(list)}</div>`)
+        : `<div class="empty"><b>Rien ici pour l'instant</b>Les albums que tu veux découvrir iront dans « À écouter ».</div>`));
+}
+/* Le bac : l'album de devant en grand, les suivants dépassent derrière, avec un intercalaire à chaque changement de genre. */
+function bacHTML(list, anim) {
+  AL.i = Math.max(0, Math.min(AL.i, list.length - 1));
+  const n = Math.min(5, list.length - 1 - AL.i), a0 = list[AL.i]; let h = '';
+  for (let k = n; k >= 0; k--) {
+    const a = list[AL.i + k], prev = list[AL.i + k - 1];
+    h += `<button class="bslv${k === 0 && anim ? ' ' + anim : ''}" style="--k:${k}" data-act="${k ? 'bacgo' : 'open'}" data-v="${AL.i + k}" data-id="${esc(a.id)}" aria-label="${esc(a.titre + ', ' + a.auteur)}"${k ? ' tabindex="-1"' : ''}>${sleeveHTML(a)}</button>`;
+    if (k > 0 && !S.agenre && prev && genreOf(prev) !== genreOf(a)) h += `<span class="inter${k % 2 ? ' r' : ''}" style="--k:${k - .5}"><i>${esc(genreOf(a))}</i></span>`;
+  }
+  return `<div class="bac" style="--n:${n}">${h}</div>
+    <div class="baccap"><div><b>${esc(a0.titre)}</b><span>${esc(albumMeta(a0) || 'Artiste inconnu')}</span></div>
+    <div class="bacnav"><button class="round sm" data-act="bacgo" data-v="${AL.i - 1}" aria-label="Album précédent"${AL.i ? '' : ' disabled'}><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><span>${AL.i + 1} sur ${list.length}</span><button class="round sm" data-act="bacgo" data-v="${AL.i + 1}" aria-label="Album suivant"${AL.i < list.length - 1 ? '' : ' disabled'}>${IC.chev}</button></div></div>
+    ${list.length > 1 ? '<p class="hint bachint">Glisse la pochette vers la gauche pour feuilleter le bac.</p>' : ''}`;
+}
+function bacGo(i) {
+  const list = albumList(), el = $('#bac'); if (!el || i < 0 || i >= list.length || i === AL.i) return;
+  const fwd = i > AL.i, front = el.querySelector('.bslv[style*="--k:0"]');
+  const draw = () => { AL.i = i; const e2 = $('#bac'); if (e2) e2.innerHTML = bacHTML(list, fwd ? '' : 'back'); };
+  if (fwd && front && !matchMedia('(prefers-reduced-motion: reduce)').matches) { front.classList.add('flick'); setTimeout(draw, 150); } else draw();
+}
+(() => {
+  let g = null;
+  document.addEventListener('touchstart', e => { const t = e.touches[0]; g = e.touches.length === 1 && e.target.closest && e.target.closest('.bac') ? { x: t.clientX, y: t.clientY } : null; }, { passive: true });
+  document.addEventListener('touchend', e => {
+    if (!g) return; const t = e.changedTouches[0], dx = t.clientX - g.x, dy = t.clientY - g.y; g = null;
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.3) { AL.swiped = Date.now(); bacGo(AL.i + (dx < 0 ? 1 : -1)); }
+  });
+})();
+
+/* ---------- Fiche d'un album ---------- */
+function ficheTint(f, b) {
+  f.style.setProperty('--tint', tints[(b.couverture || '').slice(0, 120) + (b.couverture || '').length] || shade(hashColor(b.titre + '|' + b.auteur)));
+  if (okCover(b.couverture)) tintOf(b).then(c => { if (ficheId === b.id) { f.style.setProperty('--tint', c); f.style.setProperty('--tintdark', c); document.querySelector('meta[name=theme-color]').content = c; } });
+}
+function drawAlbum(f, a) {
+  const ls = listens(a), wish = a.statut === 'wishlist', n = starsOf(a), last = ls[ls.length - 1];
+  const gl = [...new Set(S.albums.map(x => String(x.genre || '').trim()).filter(Boolean))].sort((x, y) => x.localeCompare(y, 'fr'));
+  f.innerHTML = `<div class="in">
+    <div class="fbar"><button class="back" data-act="close"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>Disques</button>
+    <button class="round" data-act="aledit" aria-label="Modifier le titre ou l'artiste"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button></div>
+    <button class="rec${AL.out ? ' out' : ''}" data-act="disc" aria-label="Sortir le disque de sa pochette"><span class="vin"></span>${sleeveHTML(a)}</button>
+    <p class="fhint">${AL.out ? 'Touche pour ranger le disque' : 'Touche la pochette pour sortir le disque'}</p>
+    <h1>${esc(a.titre)}</h1><p class="fmeta">${esc(albumMeta(a))}${wish ? ' · à écouter' : ''}</p>
+    <div class="btns"><button class="btn" data-act="allisten">${wish ? 'Je l\'ai écouté' : 'Je l\'écoute'}</button></div>
+    <p class="alcount">${ls.length ? `Écouté ${ls.length} fois, la dernière ${whenText(last)}` : 'Pas encore d\'écoute notée'}</p>
+    <div class="stars"><span>Ma note${n ? ' <b>' + String(n).replace('.', ',') + '</b>' : ''}</span><div>${[1, 2, 3, 4, 5].map(i => `<button data-act="star" data-v="${i}" class="${i <= n ? 'on' : i - .5 === n ? 'half' : ''}" aria-label="${i} sur 5 (touche la moitié gauche pour ${i - .5})">${STAR}<span class="sf">${STAR}</span></button>`).join('')}</div></div>
+    <label for="phrase">Ma phrase sur cet album</label><textarea id="phrase" class="voice" rows="2" maxlength="280" placeholder="Ce que j'en retiens, en une phrase">${esc(a.phrase)}</textarea>
+    <div class="kv">
+      <div><span>Mes morceaux</span><input id="al-mor" type="text" value="${esc(a.morceaux)}" placeholder="tes préférés" autocomplete="off"></div>
+      <div><span>Genre</span><input id="al-gen" type="text" list="al-gens" value="${esc(a.genre)}" placeholder="rap, jazz…" autocomplete="off"><datalist id="al-gens">${gl.map(g => `<option value="${esc(g)}">`).join('')}</datalist></div>
+      <div><span>Année</span><input id="al-an" type="text" inputmode="numeric" maxlength="4" value="${esc(a.annee)}" placeholder="année"></div>
+      <div><span>Je l'ai en</span><select id="al-fmt">${['', 'CD', 'Vinyle', 'Cassette'].map(x => `<option value="${x}"${x === (a.format || '') ? ' selected' : ''}>${x || 'Streaming'}</option>`).join('')}</select></div>
+    </div>
+    ${ls.length ? `<label>Mes écoutes</label><div class="ecs">${ls.slice().reverse().slice(0, 8).map((d, i) => `<span class="ec">${esc(whenText(d).replace(/^le /, ''))}<button class="alx" data-act="aldel" data-v="${ls.length - 1 - i}" aria-label="Supprimer cette écoute">×</button></span>`).join('')}${ls.length > 8 ? `<span class="ec more">et ${ls.length - 8} avant</span>` : ''}</div>` : ''}
+    <div class="btns"><button class="btn line" data-act="alcover">Changer la pochette</button>${wish ? '' : '<button class="btn line" data-act="alwish">Remettre à écouter</button>'}<button class="btn danger" data-act="delete">Supprimer</button></div>
+  </div>`;
+}
+function addAlbum(o) {
+  const row = { id: uid(), titre: o.titre || '', tome: '', auteur: o.auteur || '', type: 'Album', lieu: '', statut: o.statut || 'possede', couverture: o.couverture || '', ajoute_le: today(),
+    note: '', isbn: '', verifie: 'oui', lecture: '', etoiles: '', lectures: '', phrase: '', achat: '', emplacement: '', edition: '', etiquettes: '',
+    annee: o.annee || '', genre: o.genre || '', format: '', ecoutes: '', morceaux: '' };
+  S.albums.push(row); enqueue('add', [row]);
+  S.agenre = row.statut === 'wishlist' ? '__wish' : ''; AL.i = Math.max(0, albumList().indexOf(row));
+  render(); return row;
+}
+
+/* ---------- Ajouter un album : recherche de la pochette ---------- */
+function jsonp(url) {
+  return new Promise((res, rej) => {
+    const cb = '__bibj' + uid(), s = document.createElement('script');
+    const done = () => { clearTimeout(h); try { delete window[cb]; } catch (e) {} s.remove(); };
+    const h = setTimeout(() => { done(); rej(new Error('délai')); }, 8000);
+    window[cb] = d => { done(); res(d); };
+    s.onerror = () => { done(); rej(new Error('réseau')); };
+    s.src = url + '&callback=' + cb; document.head.appendChild(s);
+  });
+}
+const cleanAlbum = t => String(t || '').replace(/\s*[\(\[](deluxe|remaster|bonus|expanded|édition|edition|version|anniversary)[^\)\]]*[\)\]]\s*$/i, '').replace(/\s+-\s+(single|ep)$/i, '').trim();
+async function searchAlbums(q) {
+  try {
+    const d = await jsonp('https://itunes.apple.com/search?media=music&entity=album&country=FR&limit=15&term=' + encodeURIComponent(q));
+    const r = (d.results || []).filter(x => x.collectionName).map(x => ({ titre: cleanAlbum(x.collectionName), auteur: x.artistName || '', annee: String(x.releaseDate || '').slice(0, 4), genre: x.primaryGenreName || '',
+      couverture: String(x.artworkUrl100 || '').replace(/\/100x100bb\./, '/600x600bb.').replace(/^http:/, 'https:') }));
+    if (r.length) return r;
+  } catch (e) {}
+  const r = await fetch('https://musicbrainz.org/ws/2/release-group/?fmt=json&limit=12&query=' + encodeURIComponent(q)), d = await r.json();
+  return (d['release-groups'] || []).filter(x => !x['primary-type'] || /Album|EP/.test(x['primary-type'])).map(x => ({ titre: x.title || '', auteur: (x['artist-credit'] || []).map(c => c.name).join(', '), annee: String(x['first-release-date'] || '').slice(0, 4), genre: '',
+    couverture: 'https://coverartarchive.org/release-group/' + x.id + '/front-500' }));
+}
+function openAlbumAdd(pre) {
+  ALA = Object.assign({ q: '', res: null, statut: S.agenre === '__wish' ? 'wishlist' : 'possede', busy: false, msg: '', coverFor: null, manual: false }, pre || {});
+  openSheet('<div id="alap"></div>'); drawAlbumAdd();
+  if (ALA.q) runAlbumSearch(); else { const i = $('#al-q'); if (i) i.focus(); }
+}
+function drawAlbumAdd() {
+  const p = $('#alap'), a = ALA; if (!p || !a) return;
+  if (a.manual) {
+    p.innerHTML = `<h3>Ajouter sans pochette</h3><form id="almform"><label for="alm-t">Album</label><input id="alm-t" type="text" value="${esc(a.q)}" autocomplete="off">
+      <label for="alm-a">Artiste</label><input id="alm-a" type="text" autocomplete="off"><div class="btns"><button class="btn alt" type="button" data-act="almback">Retour</button><button class="btn" type="submit">Ajouter</button></div></form>`;
+    return;
+  }
+  p.innerHTML = `<h3>${a.coverFor ? 'Changer la pochette' : 'Ajouter un album'}</h3>
+    ${a.coverFor ? '' : `<div class="seg" style="margin-top:14px"><button data-act="alstat" data-v="possede" class="${a.statut === 'possede' ? 'on' : ''}">Dans mon bac</button><button data-act="alstat" data-v="wishlist" class="${a.statut === 'wishlist' ? 'on' : ''}">À écouter</button></div>`}
+    <form id="alform" style="display:flex;gap:8px;margin-top:12px"><input id="al-q" type="search" placeholder="Album ou artiste" value="${esc(a.q)}" autocomplete="off" aria-label="Rechercher un album"><button class="btn" type="submit">Chercher</button></form>
+    <p class="msg">${a.busy ? 'Recherche…' : esc(a.msg)}</p>
+    ${a.res && a.res.length ? `<div class="alres">${a.res.map((r, i) => `<button class="li" data-act="alpick" data-v="${i}"><span class="slvm">${sleeveHTML(r)}</span><div><b>${esc(r.titre)}</b><small>${esc([r.auteur, r.annee].filter(Boolean).join(' · '))}</small></div></button>`).join('')}</div>` : ''}
+    ${a.coverFor ? (a.res ? '<div class="btns"><button class="btn line" data-act="alnocover">Retirer la pochette</button></div>' : '') : (a.res ? '<div class="btns"><button class="btn line" data-act="almanual">Il n\'est pas dans la liste</button></div>' : '')}`;
+}
+async function runAlbumSearch() {
+  const a = ALA, q = String(a.q || '').trim(); if (!q) return;
+  a.busy = true; a.msg = ''; drawAlbumAdd();
+  try { a.res = await searchAlbums(q); a.msg = a.res.length ? '' : 'Rien trouvé. Essaie avec l\'artiste en plus.'; }
+  catch (e) { a.res = []; a.msg = 'Recherche impossible pour le moment (pas de réseau ?).'; }
+  a.busy = false; if (ALA === a) drawAlbumAdd();
+}
+const albumDup = (t, au) => S.albums.find(x => norm(x.titre) === norm(t) && (!au || !x.auteur || norm(x.auteur) === norm(au)));
+function albumPick(r) {
+  const a = ALA;
+  if (a.coverFor) { closeSheet(); return patch(a.coverFor, { couverture: r.couverture }, 'Pochette changée'); }
+  const dup = albumDup(r.titre, r.auteur);
+  if (dup) { closeSheet(); toast('Tu as déjà « ' + dup.titre + ' »' + (dup.statut === 'wishlist' ? ' dans « À écouter ».' : ' dans ton bac.')); return; }
+  if (!discsReady()) { toast('Mets d\'abord à jour le script Google (Réglages).'); return; }
+  closeSheet();
+  const row = addAlbum(Object.assign({}, r, { statut: a.statut }));
+  toast(a.statut === 'wishlist' ? 'Ajouté dans « À écouter »' : 'Rangé dans ton bac', () => removeLocal(row.id));
+}
+function openAlbumEdit(a) {
+  openSheet(`<h3>Modifier l'album</h3><label for="ale-t">Album</label><input id="ale-t" type="text" value="${esc(a.titre)}"><label for="ale-a">Artiste</label><input id="ale-a" type="text" value="${esc(a.auteur)}">
+    <div class="btns"><button class="btn" data-act="alesave" data-id="${esc(a.id)}">Enregistrer</button></div>`);
+}
+
 function toast(t, undo) {
   $('#toastT').textContent = t; undoFn = undo || null; $('#undo').hidden = !undo; $('#toast').hidden = false;
   clearTimeout(toastH); toastH = setTimeout(() => { $('#toast').hidden = true; undoFn = null; }, undo ? 6000 : 3000);
@@ -2083,15 +2260,35 @@ function toast(t, undo) {
 $('#undo').addEventListener('click', () => { const f = undoFn; $('#toast').hidden = true; undoFn = null; if (f) f(); });
 
 /* ================= Événements ================= */
-const GUEST_OK = new Set(['open', 'close', 'flip', 'series', 'search', 'lieu', 'month', 'ftype', 'ftag', 'fclear', 'view', 'vitk', 'dphoto', 'sclose', 'ftagfilter', 'connect', 'paste']);
+const GUEST_OK = new Set(['open', 'close', 'flip', 'series', 'search', 'lieu', 'month', 'ftype', 'ftag', 'fclear', 'view', 'vitk', 'dphoto', 'sclose', 'ftagfilter', 'connect', 'paste', 'coll', 'aview', 'agenre', 'bacgo', 'disc']);
 document.addEventListener('click', async e => {
   const t = e.target.closest('[data-act],[data-tab],#add'); if (!t) return;
-  if (t.id === 'add') return S.guest ? null : openAdd();
+  if (t.id === 'add') return S.guest ? null : S.tab === 'lib' && S.coll === 'disques' ? openAlbumAdd() : openAdd();
   if (t.dataset.tab) { S.tab = t.dataset.tab; store.set('tab', S.tab); S.searching = false; S.q = ''; window.scrollTo(0, 0); return render(); }
   const act = t.dataset.act, id = t.dataset.id, v = t.dataset.v, b = id ? byId(id) : ficheId ? byId(ficheId) : null;
   if (S.guest && !GUEST_OK.has(act)) return;   // lien visiteur : on regarde seulement
   switch (act) {
+    /* v4.7 : disques */
+    case 'coll': S.coll = v; store.set('coll', v); S.searching = false; S.q = ''; window.scrollTo(0, 0); return render();
+    case 'aview': S.aview = v; store.set('aview', v); return render();
+    case 'agenre': S.agenre = v; AL.i = 0; return render();
+    case 'bacgo': return bacGo(+v);
+    case 'aladd': return openAlbumAdd();
+    case 'alstat': ALA.statut = v; ALA.q = $('#al-q').value; return drawAlbumAdd();
+    case 'alpick': return albumPick(ALA.res[+v]);
+    case 'almanual': ALA.manual = true; ALA.q = $('#al-q').value; return drawAlbumAdd();
+    case 'almback': ALA.manual = false; return drawAlbumAdd();
+    case 'alnocover': { const x = ALA.coverFor; closeSheet(); return patch(x, { couverture: '' }, 'Pochette retirée'); }
+    case 'disc': AL.out = !AL.out; $('.fiche .rec').classList.toggle('out', AL.out); $('.fiche .fhint').textContent = AL.out ? 'Touche pour ranger le disque' : 'Touche la pochette pour sortir le disque'; return;
+    case 'allisten': { const f = { ecoutes: listens(b).concat(today()).join(',') }; if (b.statut === 'wishlist') f.statut = 'possede'; return patch(b.id, f, 'Écoute notée'); }
+    case 'aldel': { const ls = listens(b); ls.splice(+v, 1); return patch(b.id, { ecoutes: ls.join(',') }, 'Écoute supprimée'); }
+    case 'alwish': return patch(b.id, { statut: 'wishlist' }, 'Rangé dans « À écouter »');
+    case 'aledit': return openAlbumEdit(b);
+    case 'alesave': { const x = byId(id); closeSheet(); return patch(x.id, { titre: $('#ale-t').value.trim() || x.titre, auteur: $('#ale-a').value.trim() }, 'Modifié'); }
+    case 'alcover': return openAlbumAdd({ coverFor: b.id, q: [b.titre, b.auteur].filter(Boolean).join(' ') });
     case 'open':
+      if (AL.swiped && Date.now() - AL.swiped < 400) return;
+      AL.out = false;
       ficheFrom = !sheet.hidden && $('#serp') && serKey ? serKey : null;   // on reviendra à la série
       if (!sheet.hidden) closeSheet();
       t.classList.add('pull');
@@ -2263,6 +2460,10 @@ document.addEventListener('change', async e => {
   if (t.dataset.inv != null && INV) { const it = INV.items[+t.dataset.inv]; if (it) { it[t.dataset.f] = t.value.trim(); saveInv(); } return; }
   if (t.id === 'inv-emp' && INV) { INV.emp = t.value.trim(); saveInv(); return; }
   if (b && t.id === 'phrase') return patch(b.id, { phrase: t.value.trim() });
+  if (b && t.id === 'al-mor') return patch(b.id, { morceaux: t.value.trim() });
+  if (b && t.id === 'al-gen') return patch(b.id, { genre: t.value.trim() });
+  if (b && t.id === 'al-an') return patch(b.id, { annee: t.value.replace(/\D/g, '').slice(0, 4) });
+  if (b && t.id === 'al-fmt') return patch(b.id, { format: t.value });
   if (b && t.dataset.ri != null) { const rs = reads(b), r = rs[+t.dataset.ri]; r[t.dataset.rf] = t.value; return setReads(b, rs); }
   if (t.id === 'a-scan' && t.files[0]) {
     addS.msg = 'Lecture du code-barres…'; drawAdd();
@@ -2282,6 +2483,8 @@ document.addEventListener('change', async e => {
 });
 document.addEventListener('submit', e => {
   e.preventDefault();
+  if (e.target.id === 'alform') { ALA.q = $('#al-q').value; runAlbumSearch(); }
+  if (e.target.id === 'almform') { const t = $('#alm-t').value.trim(); if (t) albumPick({ titre: t, auteur: $('#alm-a').value.trim(), annee: '', genre: '', couverture: '' }); }
   if (e.target.id === 'aform') { addS.q = $('#a-q').value; runAddSearch(); }
   if (e.target.id === 'cform') { covS.q = $('#c-q').value; runCoverSearch(); }
   if (e.target.id === 'goalform') { const n = parseInt($('#goal-n').value, 10); if (n > 0) goalSet(n); }
@@ -2293,12 +2496,12 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 /* ================= Démarrage ================= */
 const c = readConnect(location.hash);
 if (c && c.guest && S.cfg && !S.cfg.guest) { history.replaceState(null, '', location.pathname); setTimeout(() => toast('C\'est ton lien visiteur : ouvre-le dans une fenêtre privée pour voir ce que voit ton invité.'), 800); }
-else if (c) { history.replaceState(null, '', location.pathname); S.cfg = c; store.set('cfg', c); S.books = []; }
+else if (c) { history.replaceState(null, '', location.pathname); S.cfg = c; store.set('cfg', c); S.books = []; S.albums = []; }
 S.guest = !!(S.cfg && S.cfg.guest); document.body.classList.toggle('guest', S.guest);
 render();
 if (S.cfg) refresh();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 if (window.Scan) Scan.back = goBack;
 if (window.Isbn) Isbn.back = goBack;
-window.__bib = { S, VERSION, covState, findCovers, scoreCand, dedOf, noteObj, vitrine, tagsOf, parseAchat, fmtAchat, records, suggestions, parseImport, starsOf, pileList, notePending };
+window.__bib = { S, VERSION, covState, findCovers, scoreCand, dedOf, noteObj, vitrine, tagsOf, parseAchat, fmtAchat, records, suggestions, parseImport, starsOf, pileList, notePending, listens, albumList, searchAlbums };
 })();
