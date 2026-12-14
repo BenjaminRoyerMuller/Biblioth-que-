@@ -575,3 +575,56 @@ body.guest [data-act=seradd],body.guest [data-act=achat],body.guest [data-act=de
 body.guest .stars,body.guest .fiche textarea,body.guest .kv select,body.guest .kv input,body.guest .read input,body.guest .seg,body.guest #ser-n,body.guest .read .x{pointer-events:none}
 body.guest .fiche textarea:placeholder-shown,body.guest .fiche label[for=phrase]{display:none}
 .gread{margin:6px 0;color:rgba(255,255,255,.85);font-size:15px}
+
+/* ================= v4.7 : disques ================= */
+.csw{display:flex;gap:3px;background:var(--soft);border-radius:13px;padding:3px;margin:0 20px 16px}
+.csw button{flex:1;border:0;background:none;border-radius:10px;min-height:40px;font-size:15px;color:var(--mut)}
+.csw button.on{background:var(--bg);color:var(--ink);font-weight:700;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.top>.vsw{display:flex;gap:2px;background:var(--soft);border-radius:12px;padding:3px;flex:none}
+.slv{position:relative;display:block;width:100%;aspect-ratio:1;border-radius:3px;overflow:hidden;background:var(--soft);container-type:inline-size;box-shadow:0 4px 12px rgba(0,0,0,.18)}
+.slv img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+.sface{position:absolute;inset:0;color:#fff;text-align:left}
+.sface em{position:absolute;left:8%;right:8%;top:7%;font-style:normal;font-size:max(6px,6cqw);letter-spacing:.1em;text-transform:uppercase;opacity:.85;line-height:1.2;overflow:hidden;max-height:2.4em}
+.sface b{position:absolute;left:8%;right:8%;bottom:7%;font-size:max(7px,10.5cqw);line-height:1.05;font-weight:800;letter-spacing:-.02em;overflow:hidden;max-height:4.2em}
+/* le bac */
+.bac{--w:min(58vw,260px);position:relative;height:calc(var(--w) + var(--n) * 15px + 36px);margin:14px 0 0;touch-action:pan-y;-webkit-user-select:none;user-select:none}
+.bslv,.inter{position:absolute;left:50%;top:calc((var(--n) - var(--k)) * 15px + 28px);width:calc(var(--w) * (1 - var(--k) * .035));margin-left:calc(var(--w) * (1 - var(--k) * .035) / -2)}
+.bslv{border:0;padding:0;background:none;filter:brightness(calc(1 - var(--k) * .07));transition:transform .15s ease,opacity .15s ease}
+.bslv .slv{box-shadow:0 -6px 18px rgba(0,0,0,.22)}
+.bslv.flick{transform:translateY(34%) rotate(-2deg);opacity:0}
+.bslv.back{animation:bacback .22s ease}
+@keyframes bacback{from{transform:translateY(30%);opacity:.2}to{transform:none;opacity:1}}
+.inter{height:var(--w);background:#E9E2D3;border-radius:5px 5px 0 0;box-shadow:0 -1px 0 rgba(0,0,0,.1);pointer-events:none}
+.inter i{position:absolute;left:14px;top:-19px;height:20px;padding:0 11px;border-radius:5px 5px 0 0;background:#E9E2D3;color:#5B513E;font-style:normal;font-size:10.5px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;line-height:21px;white-space:nowrap;max-width:60%;overflow:hidden;text-overflow:ellipsis}
+.inter.r i{left:auto;right:14px}
+.baccap{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:6px 20px 0}
+.baccap>div:first-child{min-width:0}
+.baccap b{display:block;font-size:19px;line-height:1.2;letter-spacing:-.2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.baccap span{color:var(--mut);font-size:14.5px}
+.bacnav{display:flex;align-items:center;gap:8px;flex:none}
+.bacnav span{font-family:var(--voice);font-style:italic;font-size:15px;white-space:nowrap}
+.bachint{margin-top:12px;text-align:center}
+/* le mur */
+.mur{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:18px 12px;padding:18px 20px 0}
+.malb{border:0;background:none;padding:0;text-align:left;min-width:0}
+.malb b{display:block;font-size:13.5px;line-height:1.25;margin-top:7px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.malb small{display:block;color:var(--mut);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* la fiche : le disque sort de la pochette */
+.rec{--r:min(58vw,240px);position:relative;display:block;width:var(--r);margin:10px 0 0 max(0px,calc(50% - var(--r) / 2 - var(--r) * .13));border:0;background:none;padding:0}
+.rec .slv{z-index:1;box-shadow:0 14px 30px rgba(0,0,0,.35)}
+.rec .vin{position:absolute;left:4%;top:4%;width:92%;aspect-ratio:1;border-radius:50%;background:repeating-radial-gradient(circle,#101012 0 2px,#1e1e21 2px 4px);box-shadow:0 8px 20px rgba(0,0,0,.35);transform:translateX(24%);transition:transform .55s cubic-bezier(.2,.8,.2,1)}
+.rec .vin::after{content:"";position:absolute;inset:33%;border-radius:50%;background:radial-gradient(circle,#101012 0 9%,rgba(255,255,255,.82) 10% 100%)}
+.rec.out .vin{transform:translateX(56%) rotate(200deg)}
+.alcount{margin-top:12px;font-size:14.5px;color:rgba(255,255,255,.78)}
+.ecs{display:flex;flex-wrap:wrap;gap:8px}
+.ec{display:inline-flex;align-items:center;gap:2px;min-height:36px;padding:0 4px 0 12px;border-radius:18px;background:rgba(255,255,255,.12);font-size:14px}
+.ec.more{padding:0 12px;background:none;color:rgba(255,255,255,.7)}
+.alx{border:0;background:none;color:rgba(255,255,255,.75);width:30px;height:36px;font-size:18px;padding:0}
+.alres{margin-top:4px}
+.slvm{width:48px;flex:none;display:block}
+.slvm .slv{box-shadow:none}
+body.guest .alx{display:none}
+body.guest .ec{padding-right:12px}
+@media (prefers-reduced-motion:reduce){.rec .vin,.bslv{transition:none}.bslv.back{animation:none}}
+/* la barre du bas ne doit jamais passer devant une fiche ouverte */
+body:has(.fiche:not(.out)) #tabs{visibility:hidden}
