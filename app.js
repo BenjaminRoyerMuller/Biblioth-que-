@@ -1,7 +1,7 @@
 /* Ma bibliothèque v4 — appli web, données dans le Google Sheet via Apps Script. */
 (() => {
 'use strict';
-const VERSION = '4.5.0';
+const VERSION = '4.6.0';
 
 /* ================= Outils ================= */
 const $ = s => document.querySelector(s);
@@ -70,9 +70,14 @@ const S = {
   // v4.5
   ftype: store.get('ftype', ''),              // filtre par type (BD, Manga…) ou ''
   ftags: store.get('ftags', []),              // étiquettes cochées (toutes doivent correspondre)
-  tagsLocal: store.get('tagsLocal', {}),      // étiquettes en attente d'un script à jour : { id: 'a, b' }
   tagX: store.get('tagX', []),                // étiquettes créées mais encore vides
-  tagSeen: store.get('tagSeen', [])           // suggestions déjà vues
+  tagSeen: store.get('tagSeen', []),          // suggestions déjà vues
+  // v4.6
+  pend: store.get('pend', null) || Object.fromEntries(Object.entries(store.get('tagsLocal', {})).map(([id, v]) => [id, { etiquettes: v }])),
+                                              // champs en attente d'un script à jour : { id: { champ: valeur } }
+  prefs: store.get('prefs', {}),              // réglages gardés dans le script : objectif, étiquettes vides…
+  prefsDirty: store.get('prefsDirty', false),
+  guest: false                                // lien visiteur : lecture seule
 };
 const tints = store.get('tints', {});
 const byId = id => S.books.find(b => b.id === id);
@@ -103,7 +108,7 @@ async function call(a, args) {
   return j.result;
 }
 function save() { store.set('books', S.books); store.set('queue', S.queue); }
-function enqueue(a, args) { S.queue.push({ a, args }); save(); flush(); }
+function enqueue(a, args) { if (S.guest) return; S.queue.push({ a, args }); save(); flush(); }
 let flushing = false, retry = null;
 async function flush() {
   if (flushing || !S.queue.length) { syncBadge(); return; }
@@ -111,11 +116,13 @@ async function flush() {
   try {
     while (S.queue.length) {
       const op = S.queue[0];
-      try { await call(op.a, op.args); }
+      try { await call(op.a, op.args); if (op.a === 'prefs') { S.prefsDirty = false; store.set('prefsDirty', false); } }
       catch (e) {
         if (e.server && /introuvable/i.test(e.message)) { /* livre déjà supprimé ailleurs : on oublie */ }
         else if (e.server && /Clé/.test(e.message)) { badKey(); break; }
+        else if (e.server && /Action inconnue/.test(e.message) && op.a === 'prefs') { /* script d'avant la v4.6 : réglages gardés sur le téléphone */ }
         else if (e.server && /Action inconnue/.test(e.message)) { S.srv = 'old'; store.set('srv', 'old'); /* script pas encore mis à jour : gardé sur le téléphone */ }
+        else if (e.server && /Lecture seule/.test(e.message)) { /* lien visiteur : rien n'est envoyé */ }
         else throw e;
       }
       S.queue.shift(); save();
@@ -133,7 +140,10 @@ async function refresh() {
   try {
     const d = await call('data');
     S.books = (d.books || []).map(fixTome); S.ignored = d.ignored || []; S.online = true; S.loaded = true;
-    mergeLocalTags(d.v);
+    mergePending(d.v);
+    if (d.role === 'guest') S.guest = true;
+    S.guestOn = !!d.guest;
+    if (d.prefs) { if (S.prefsDirty && parseFloat(d.v) >= 4.6) S.queue.push({ a: 'prefs', args: [S.prefs] }); else if (!S.prefsDirty) S.prefs = d.prefs; store.set('prefs', S.prefs); if (Array.isArray(S.prefs.tagX)) { S.tagX = S.prefs.tagX; store.set('tagX', S.tagX); } }
     if (d.series) {
       // Séries réglées pendant que le script était ancien : on les envoie maintenant.
       if (S.srv === 'old') Object.keys(S.series).forEach(k => { if (!d.series[k]) { d.series[k] = S.series[k]; S.queue.push({ a: 'series', args: [k, S.series[k]] }); } });
@@ -158,7 +168,8 @@ function patch(id, f, undoLabel) {
   const b = byId(id); if (!b) return;
   const before = {}; Object.keys(f).forEach(k => before[k] = b[k] == null ? '' : b[k]);
   Object.assign(b, f);
-  enqueue('update', [id, f]);
+  const send = notePending(id, f);
+  if (Object.keys(send).length) enqueue('update', [id, send]);
   render(); refreshFiche();
   if (undoLabel) toast(undoLabel, () => patch(id, before));
 }
@@ -323,15 +334,16 @@ function renderLib() {
   const lev = counts.Levallois || 0, bag = S.valise.ids.filter(byId).length, vit = S.lieu === 'Vitrine';
   app.innerHTML = header('Bibliothèque', `<div class="hbtns"><button class="round" data-act="scanmenu" aria-label="Scanner des livres">${IC.scan}</button><button class="round${bag ? ' dot' : ''}" data-act="valise" aria-label="Valise${bag ? ', ' + bag + ' livres' : ''}">${IC.bag}${bag ? `<em>${bag}</em>` : ''}</button><button class="round" data-act="search" aria-label="Rechercher">${IC.search}</button></div>`) +
     `<p class="sub">${mine.length} livre${mine.length > 1 ? 's' : ''}${lev ? `, dont ${lev} à Levallois` : ''} <span id="sync" class="sync"></span></p>` +
+    (S.guest ? `<p class="visit">Tu visites cette bibliothèque : touche un livre pour le voir de plus près.</p>` : '') +
     (S.searching ? `<div class="tools"><label class="search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" type="search" placeholder="Titre, auteur, série, étagère…" value="${esc(S.q)}" autocomplete="off" aria-label="Rechercher"></label><button class="btn alt" data-act="search">OK</button></div>` : '') +
     `<div id="libx"${q ? ' hidden' : ''}>` +
     (scriptOld() ? `<button class="nudge" data-act="settings"><span style="flex:1"><b>Mets à jour le script Google</b><span>Sans ça, l'emplacement, l'édition et les séries restent seulement sur ce téléphone.</span></span>${IC.chev}</button>` : '') +
-    (!scriptOld() && scriptBehind() ? `<button class="nudge" data-act="settings"><span style="flex:1"><b>Mets à jour le script Google (v4.5)</b><span>Sans ça, tes étiquettes restent seulement sur ce téléphone.</span></span>${IC.chev}</button>` : '') +
+    (!scriptOld() && scriptBehind() ? `<button class="nudge" data-act="settings"><span style="flex:1"><b>Mets à jour le script Google, une dernière fois</b><span>Ensuite, plus jamais de copier-coller. En attendant, tes changements restent sur ce téléphone.</span></span>${IC.chev}</button>` : '') +
     (!S.searching ? nudgeHTML() : '') +
     (reading.length ? `<div class="now">${reading.map(b => {
       const r = current(b), n = r.d ? daysBetween(r.d, today()) : null;
       return `<div class="nowi">${bookHTML(b, { noRibbon: true })}<div style="flex:1;min-width:0;padding-bottom:4px"><span class="since">${n == null ? 'En cours' : n === 0 ? 'Commencé aujourd\'hui' : 'En cours depuis ' + n + ' jour' + (n > 1 ? 's' : '')}</span><b>${esc(b.titre)}${b.tome ? ', tome ' + esc(b.tome) : ''}</b><span class="au">${esc(b.auteur)}</span></div></div>`;
-    }).join('')}</div>` : '') +
+    }).join('')}</div>` : '') + pileHTML() +
     `<div class="places" role="tablist">${['Tous', ...lieux()].map(l => `<button data-act="lieu" data-v="${esc(l)}" class="${S.lieu === l ? 'on' : ''}">${esc(l)}<span>${l === 'Tous' ? mine.length : counts[l] || 0}</span></button>`).join('')}<button data-act="lieu" data-v="Vitrine" class="vtab${vit ? ' on' : ''}">Vitrine<span>${vitrine().length}</span></button></div>${vit ? '' : chipsHTML()}
       <div class="tools"${vit ? ' hidden' : ''}><select id="sort" aria-label="Trier"><option value="titre">Tri par titre</option><option value="auteur">Tri par auteur</option>${mine.some(b => b.emplacement) ? '<option value="emplacement">Par emplacement</option>' : ''}${new Set(S.books.map(b => b.ajoute_le)).size > 1 ? '<option value="ajout">Derniers ajoutés</option>' : ''}<option value="lu">Derniers lus</option></select>
         <div class="vsw" role="group" aria-label="Affichage de l'étagère"><button data-act="view" data-v="covers" class="${S.view !== 'spines' ? 'on' : ''}" aria-label="Couvertures" aria-pressed="${S.view !== 'spines'}">${IC.covers}</button><button data-act="view" data-v="spines" class="${S.view === 'spines' ? 'on' : ''}" aria-label="Tranches" aria-pressed="${S.view === 'spines'}">${IC.spines}</button></div></div></div>` +
@@ -425,7 +437,7 @@ function renderJournal() {
   app.innerHTML = header('Journal', '<span id="sync" class="sync"></span>') +
     `<div class="month"><b>${MOIS[mo - 1]} ${y}</b><div><button class="round" data-act="month" data-v="-1" aria-label="Mois précédent"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><button class="round" data-act="month" data-v="1" aria-label="Mois suivant"${S.ym >= t.slice(0, 7) ? ' disabled style="opacity:.35"' : ''}><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button></div></div>` +
     `<div class="cal">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(d => `<div class="dow">${d}</div>`).join('')}${cells}</div>` +
-    `<div class="stat3"><div><b>${fin.length}</b><span>fini${fin.length > 1 ? 's' : ''} ce mois</span></div><div><b>${daysRead}</b><span>jour${daysRead > 1 ? 's' : ''} de lecture</span></div><div><b>${fy.length}</b><span>fini${fy.length > 1 ? 's' : ''} en ${y}</span></div></div>` +
+    `<div class="stat3"><div><b>${fin.length}</b><span>fini${fin.length > 1 ? 's' : ''} ce mois</span></div><div><b>${daysRead}</b><span>jour${daysRead > 1 ? 's' : ''} de lecture</span></div><div><b>${fy.length}${goalOf(String(y)) ? `<em class="of"> / ${goalOf(String(y))}</em>` : ''}</b><span>fini${fy.length > 1 ? 's' : ''} en ${y}</span></div></div>` +
     (fin.length ? `<h2>Finis en ${MOIS[mo - 1]}</h2><div class="grid">${fin.map(x => bookHTML(x.b)).join('')}</div>` : '') +
     (approx ? `<p class="hint" style="margin-top:12px">Plus ${approx} lecture${approx > 1 ? 's' : ''} datée${approx > 1 ? 's' : ''} au mois seulement.</p>` : '') +
     `<h2>Lectures passées</h2><p class="hint">Ajoute ce que tu as lu avant l'appli, même avec une date approximative. Les stats en tiendront compte.</p><div class="btns" style="padding:0 20px"><button class="btn alt" data-act="past">Ajouter des lectures passées</button></div>`;
@@ -456,7 +468,8 @@ function renderBilan() {
   const yearBooks = fy.slice().reverse();
   const dorm = owned().filter(b => b.lieu === 'Levallois' && !isRead(b) && !current(b));
   app.innerHTML = header('Bilan', `<div class="hbtns"><select id="year" aria-label="Année" style="width:auto;min-height:44px">${[...years].sort().reverse().map(v => `<option${v === y ? ' selected' : ''}>${v}</option>`).join('')}</select><button class="round" data-act="settings" aria-label="Réglages">${IC.gear}</button></div>`) +
-    `<div class="stat3"><div><b>${fy.length}</b><span>livre${fy.length > 1 ? 's' : ''} fini${fy.length > 1 ? 's' : ''} en ${y}</span></div><div><b>${mine.length ? Math.round(read / mine.length * 100) : 0} %</b><span>de ta collection lue</span></div><div><b>${enc}</b><span>en cours</span></div></div>` +
+    `<div class="stat3"><div><b>${fy.length}</b><span>livre${fy.length > 1 ? 's' : ''} fini${fy.length > 1 ? 's' : ''} en ${y}</span></div><div><b>${mine.length ? Math.round(read / mine.length * 100) : 0} %</b><span>de ta collection lue</span></div><div><b>${enc}</b><span>en cours</span></div></div>` + goalHTML(y) +
+    (y === String(new Date().getFullYear()) && new Date().getMonth() === 11 && goalOf(y) ? goalHTML(String(+y + 1)) : '') +
     `<h2>L'étagère de ${y}</h2>` + (yearBooks.length ? `<div class="yearshelf">${yearBooks.map(x => `<button class="spine" data-act="open" data-id="${esc(x.b.id)}" style="height:${150 + (x.b.titre.length % 5) * 14}px;background:${tints[(x.b.couverture || '').slice(0, 120) + (x.b.couverture || '').length] || hashColor(x.b.titre)};border:0" aria-label="${esc(x.b.titre)}"><span>${esc(x.b.titre)}</span></button>`).join('')}</div><div class="plank" style="margin:0 20px"></div>` : `<p class="hint">Les livres que tu finis en ${y} viendront se ranger ici, dans l'ordre de lecture.</p>`) +
     `<h2>Mois par mois</h2><div class="bars">${byMonth.map((n, i) => `<div class="bar${i === curM ? ' cur' : ''}"><span>${MOISC[i]}</span><i style="width:${n / mx * 100}%;${n ? '' : 'opacity:.2'}"></i><em>${n || ''}</em></div>`).join('')}</div>` +
     `<h2>Où sont tes livres</h2><div class="split">${Object.entries(lieuC).map(([l, n]) => `<i style="width:${n / mine.length * 100}%;background:${lcol[l] || 'var(--faint)'}"></i>`).join('')}</div><div class="legend">${Object.entries(lieuC).map(([l, n]) => `<span><b>${n}</b> ${esc(l)}</span>`).join('')}</div>` +
@@ -471,18 +484,19 @@ function renderWelcome() {
   $('#tabs').hidden = true;
   app.innerHTML = `<div class="welcome"><h1>Ma bibliothèque</h1><p>Pour relier l'appli à ton Google Sheet, ouvre le lien de connexion affiché par Apps Script (fonction <b>lienDeConnexion</b>). Tu peux aussi le coller ici.</p>
     <label for="link">Lien de connexion</label><input id="link" type="text" placeholder="https://…#connexion=…" autocomplete="off">
-    <div class="btns"><button class="btn" data-act="connect">Se connecter</button></div><p class="msg" id="wmsg"></p></div>`;
+    <div class="btns"><button class="btn" data-act="connect">Se connecter</button>${navigator.clipboard && navigator.clipboard.readText ? '<button class="btn alt" data-act="paste">Coller le lien</button>' : ''}</div><p class="msg" id="wmsg"></p></div>`;
 }
 function readConnect(s) {
-  const m = String(s || '').match(/connexion=([A-Za-z0-9_\-=]+)/); if (!m) return null;
+  const m = String(s || '').match(/(connexion|visite)=([A-Za-z0-9_\-=]+)/); if (!m) return null;
   try {
-    const raw = atob(m[1].replace(/-/g, '+').replace(/_/g, '/'));
+    const raw = atob(m[2].replace(/-/g, '+').replace(/_/g, '/'));
     const i = raw.lastIndexOf('|'); if (i < 0) return null;
     const url = raw.slice(0, i), key = raw.slice(i + 1);
-    return /^https:\/\/script\.google(usercontent)?\.com\//.test(url) && key ? { url, key } : null;
+    return /^https:\/\/script\.google(usercontent)?\.com\//.test(url) && key ? (m[1] === 'visite' ? { url, key, guest: true } : { url, key }) : null;
   } catch (e) { return null; }
 }
 function connect(cfg) {
+  S.guest = !!cfg.guest; document.body.classList.toggle('guest', S.guest);
   S.cfg = cfg; store.set('cfg', cfg); S.loaded = false; S.books = []; render(); refresh();
 }
 function badKey() {
@@ -490,7 +504,7 @@ function badKey() {
 }
 
 /* ================= Fiche d'un livre ================= */
-let ficheId = null, ficheBack = false;
+let ficheId = null, ficheBack = false, ficheFrom = null;
 function openFiche(id, src) {
   const b = byId(id); if (!b) return;
   const go = () => { ficheId = id; ficheBack = false; drawFiche(); };
@@ -504,15 +518,18 @@ function openFiche(id, src) {
 }
 function closeFiche(fromPop) {
   const f = $('.fiche'); if (!f) return;
-  ficheId = null; f.remove(); document.body.style.overflow = '';
+  ficheId = null; document.body.style.overflow = '';
+  f.classList.add('out'); setTimeout(() => f.remove(), 180);
   if (!fromPop && history.state && history.state.o === 'fiche') goBack();
+  const back = ficheFrom; ficheFrom = null;
+  if (back) setTimeout(() => openSeries(back), 200);
 }
 function refreshFiche() { if (ficheId && $('.fiche')) drawFiche(true); }
 function drawFiche(keepScroll) {
   const b = byId(ficheId); if (!b) return closeFiche();
   let f = $('.fiche'), top = f ? f.scrollTop : 0;
   if (!f) { f = document.createElement('div'); f.className = 'fiche'; document.body.appendChild(f); document.body.style.overflow = 'hidden'; }
-  const rs = reads(b), cur = current(b), wish = b.statut === 'wishlist', n = +b.etoiles || 0;
+  const rs = reads(b), cur = current(b), wish = b.statut === 'wishlist', n = starsOf(b);
   const fin = rs.filter(r => r.e === 'lu');
   const meta = [b.tome ? 'Tome ' + b.tome : '', b.auteur, wish ? 'dans tes envies' : b.lieu ? 'à ' + b.lieu + (b.emplacement ? ', ' + b.emplacement : '') : '', b.edition].filter(Boolean).join(' · ');
   const al = lastName(b.auteur), sk = b.tome ? skey(b) : '', ded = dedOf(b), oldNote = noteObj(b).t;
@@ -520,17 +537,17 @@ function drawFiche(keepScroll) {
   const dosDates = rs.length ? rs.map(r => r.e === 'encours' ? 'Commencé ' + (r.d ? 'le ' + fmtDate(r.d) : '') : r.e === 'lu' ? 'Lu ' + (r.f ? (r.f.length === 10 ? 'le ' : '') + fmtDate(r.f) : '') : 'Abandonné').join('<br>') : 'Pas encore lu';
   const primary = wish ? `<button class="btn" data-act="bought">Je l'ai acheté</button>`
     : cur ? `<button class="btn" data-act="finish">J'ai fini</button><button class="btn alt" data-act="drop">Abandonner</button>`
-    : `<button class="btn" data-act="start">${fin.length ? 'Relire' : 'Je commence'}</button>${fin.length ? '' : '<button class="btn alt" data-act="readpast">Déjà lu</button>'}`;
+    : `<button class="btn" data-act="start">${fin.length ? 'Relire' : 'Je commence'}</button>${fin.length ? '' : '<button class="btn alt" data-act="readpast">Déjà lu</button>'}<button class="btn alt" data-act="pile">${inPile(b) ? 'Dans ma pile ✓' : 'À lire'}</button>`;
   f.innerHTML = `<div class="in">
-    <div class="fbar"><button class="back" data-act="close"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>${wish ? 'Envies' : 'Retour'}</button>
+    <div class="fbar"><button class="back" data-act="close"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>${ficheFrom ? 'La série' : wish ? 'Envies' : 'Retour'}</button>
     <button class="round" data-act="edit" aria-label="Modifier le titre, l'auteur ou le tome"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button></div>
     <button class="flip${ficheBack ? ' back' : ''}" data-act="flip" aria-label="Retourner le livre"><div class="inner">${coverHTML(b)}
-      <div class="dos${ded ? ' hasded' : ''}">${ded ? `<div class="dg">${ded.p ? `<img src="${esc(ded.p)}" alt="" referrerpolicy="no-referrer">` : ''}<span>${esc(dedLine(ded))}</span></div>` : ''}<div class="d">${dosDates}${b.achat ? '<br>' + (parseAchat(b.achat).offert ? '' : 'Acheté ') + esc(fmtAchat(parseAchat(b.achat)) || b.achat) : ''}</div>${b.phrase ? `<q>${esc(b.phrase)}</q>` : ded ? '' : '<div class="d">Écris ta phrase sur ce livre plus bas : elle s\'affichera ici.</div>'}<div class="e">${n ? '★'.repeat(n) : ''}</div></div></div></button>
+      <div class="dos${ded ? ' hasded' : ''}">${ded ? `<div class="dg">${ded.p ? `<img src="${esc(ded.p)}" alt="" referrerpolicy="no-referrer">` : ''}<span>${esc(dedLine(ded))}</span></div>` : ''}<div class="d">${dosDates}${b.achat ? '<br>' + (parseAchat(b.achat).offert ? '' : 'Acheté ') + esc(fmtAchat(parseAchat(b.achat)) || b.achat) : ''}</div>${b.phrase ? `<q>${esc(b.phrase)}</q>` : ded ? '' : '<div class="d">Écris ta phrase sur ce livre plus bas : elle s\'affichera ici.</div>'}<div class="e">${starText(n)}</div></div></div></button>
     <p class="fhint">${flipHint(ded)}</p>
     <h1>${esc(b.titre)}</h1><p class="fmeta">${esc(meta)}${cur && cur.d ? ' · commencé ' + (cur.d === today() ? 'aujourd\'hui' : 'le ' + fmtDate(cur.d)) : ''}</p>
     ${ficheTagsHTML(b)}
     <div class="btns">${primary}</div>
-    <div class="stars"><span>Ma note</span><div>${[1, 2, 3, 4, 5].map(i => `<button data-act="star" data-v="${i}" class="${i <= n ? 'on' : ''}" aria-label="${i} sur 5"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8 6.8 19.6l1-5.8-4.3-4.1 5.9-.8z"/></svg></button>`).join('')}</div></div>
+    <div class="stars"><span>Ma note${n ? ' <b>' + String(n).replace('.', ',') + '</b>' : ''}</span><div>${[1, 2, 3, 4, 5].map(i => `<button data-act="star" data-v="${i}" class="${i <= n ? 'on' : i - .5 === n ? 'half' : ''}" aria-label="${i} sur 5 (touche la moitié gauche pour ${i - .5})">${STAR}<span class="sf">${STAR}</span></button>`).join('')}</div></div>
     <label for="phrase">Ma phrase sur ce livre</label><textarea id="phrase" class="voice" rows="2" maxlength="280" placeholder="Ce que j'en retiens, en une phrase">${esc(b.phrase)}</textarea>
     <div class="kv">
       ${wish ? '' : `<div><span>Rangé à</span><select id="f-lieu">${lieux().map(l => `<option${l === b.lieu ? ' selected' : ''}>${esc(l)}</option>`).join('')}${b.lieu ? '' : '<option selected value="">Choisir</option>'}</select></div>
@@ -551,12 +568,31 @@ function drawFiche(keepScroll) {
     ${alsoG.length ? `<label>Aussi de ${esc((b.auteur || '').split(',')[0])} dans ta collection</label><div class="res also">${alsoG.map(g => bookHTML(g.books.find(current) || g.first, { badge: badgeOf(g), act: g.books.length > 1 ? 'series' : 'open', key: g.key })).join('')}</div>` : ''}
     <div class="btns">${sk ? `<button class="btn line" data-act="series" data-key="${esc(sk)}">Toute la série</button>` : ''}<button class="btn line" data-act="cover">Changer la couverture</button>${wish ? '' : '<button class="btn line" data-act="towish">Mettre en envie</button>'}<button class="btn danger" data-act="delete">Supprimer</button></div>
   </div>`;
+  if (S.guest) guestFiche(f);
   if (keepScroll) f.scrollTop = top;
   f.style.setProperty('--tint', tints[(b.couverture || '').slice(0, 120) + (b.couverture || '').length] || shade(hashColor(b.titre)));
   tintOf(b).then(c => { if (ficheId === b.id) { f.style.setProperty('--tint', c); f.style.setProperty('--tintdark', c); document.querySelector('meta[name=theme-color]').content = c; } });
 }
+/* Lien visiteur : les champs deviennent du texte, les cases vides disparaissent. */
+function guestFiche(f) {
+  f.querySelectorAll('.kv > div').forEach(row => {
+    const c = row.querySelector('select,input'), v = c ? (c.tagName === 'SELECT' ? (c.value ? c.options[c.selectedIndex].text : '') : c.value) : '';
+    if (!c || !v || v === 'Normale') return row.remove();
+    c.replaceWith(Object.assign(document.createElement('span'), { textContent: v }));
+  });
+  f.querySelectorAll('.read').forEach(r => { const d = r.querySelector('[data-rf=d]'), e = r.querySelector('[data-rf=f]'), txt = r.querySelector('input[disabled]');
+    r.outerHTML = `<p class="gread">${d && d.value ? 'Commencé le ' + esc(fmtDate(d.value)) : ''}${e && e.value ? (d && d.value ? ', fini ' : 'Fini ') + (e.value.length === 10 ? 'le ' : '') + esc(fmtDate(e.value)) : txt ? ' · ' + esc(txt.value) : ''}</p>`; });
+}
+/* v4.6 : notes en demi-étoiles (« 3.5 »). */
+const STAR = '<svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8 6.8 19.6l1-5.8-4.3-4.1 5.9-.8z"/></svg>';
+const starsOf = b => Math.max(0, Math.min(5, Math.round((parseFloat(String((b && b.etoiles) || '').replace(',', '.')) || 0) * 2) / 2));
+const starText = n => n ? '★'.repeat(Math.floor(n)) + (n % 1 ? '½' : '') : '';
 const flipHint = ded => ficheBack ? 'Touche pour revenir à la couverture' : ded ? 'Touche la couverture pour voir la dédicace' : 'Touche la couverture pour la retourner';
-function setReads(b, arr, msg) { patch(b.id, readsPatch(arr), msg); }
+function setReads(b, arr, msg) {
+  const f = readsPatch(arr);
+  if (inPile(b) && arr.some(r => r.e === 'encours' || (r.e === 'lu' && r.f === today()))) { f.pile = ''; setTimeout(() => pileSet(pileList().map(x => x.id)), 0); }
+  patch(b.id, f, msg);
+}
 /* Emplacements déjà utilisés dans un lieu, les plus fréquents d'abord. */
 function emps(lieu) {
   const c = {}; owned().forEach(b => { if (b.emplacement && (!lieu || b.lieu === lieu)) c[b.emplacement] = (c[b.emplacement] || 0) + 1; });
@@ -565,7 +601,7 @@ function emps(lieu) {
 
 /* ================= Panneaux ================= */
 const sheet = $('#sheet');
-function openSheet(html) { sheet.innerHTML = `<div class="panel" role="dialog" aria-modal="true">${html}</div>`; sheet.hidden = false; history.pushState({ o: 'sheet' }, ''); }
+function openSheet(html) { sheet.innerHTML = `<div class="panel" role="dialog" aria-modal="true"><button class="sx" data-act="sclose" aria-label="Fermer">${IC.x}</button>${html}</div>`; sheet.hidden = false; history.pushState({ o: 'sheet' }, ''); }
 function closeSheet(fromPop) { if (sheet.hidden) return; sheet.hidden = true; sheet.innerHTML = ''; if (!fromPop && history.state && history.state.o === 'sheet') goBack(); }
 sheet.addEventListener('click', e => { if (e.target === sheet) closeSheet(); });
 /* Bouton retour du téléphone : on ferme la couche du dessus, une seule. */
@@ -579,6 +615,37 @@ window.addEventListener('popstate', () => {
   if ($('.tri')) return closeTri(true);
   if ($('.fiche')) closeFiche(true);
 });
+/* v4.6 : sur iPhone, l'appli installée n'a pas de geste « retour ». On en ajoute deux :
+   glisser depuis le bord gauche (comme Safari) ferme la couche du dessus ; tirer un panneau vers le bas le ferme. */
+function closeTop() {
+  if (window.Isbn && Isbn.isOpen()) return Isbn.close();
+  if (window.Scan && Scan.isOpen()) return Scan.close();
+  if (!sheet.hidden) return closeSheet();
+  if ($('.tri')) return closeTri();
+  if ($('.fiche')) return closeFiche();
+  if (['covers', 'valise', 'settings'].includes(S.tab)) { S.tab = S.tab === 'settings' && S.prevTab && S.prevTab !== 'settings' ? S.prevTab : S.tab === 'settings' ? 'bilan' : 'lib'; window.scrollTo(0, 0); return render(); }
+}
+(() => {
+  let g = null;
+  document.addEventListener('touchstart', e => {
+    const t = e.touches[0]; if (e.touches.length > 1) { g = null; return; }
+    const panel = e.target.closest && e.target.closest('#sheet .panel');
+    if (t.clientX < 24) g = { k: 'edge', x: t.clientX, y: t.clientY, el: !sheet.hidden ? $('#sheet .panel') : $('.fiche') || null };
+    else if (panel && panel.scrollTop <= 0 && !e.target.closest('input,textarea,select')) g = { k: 'down', x: t.clientX, y: t.clientY, el: panel };
+    else g = null;
+  }, { passive: true });
+  document.addEventListener('touchmove', e => {
+    if (!g) return; const t = e.touches[0], dx = t.clientX - g.x, dy = t.clientY - g.y;
+    if (g.k === 'edge') { if (Math.abs(dy) > 60 && Math.abs(dy) > dx) { g = null; return; } if (g.el && dx > 0) g.el.style.transform = `translateX(${dx}px)`; g.dx = dx; }
+    else { if (dy < 0 || (g.el.scrollTop > 0)) { g.el.style.transform = ''; g = null; return; } g.el.style.transform = `translateY(${dy}px)`; g.dy = dy; }
+  }, { passive: true });
+  document.addEventListener('touchend', () => {
+    if (!g) return; const el = g.el, go = g.k === 'edge' ? g.dx > 80 : g.dy > 110;
+    if (el) { el.style.transition = 'transform .18s'; el.style.transform = go ? (g.k === 'edge' ? 'translateX(100%)' : 'translateY(100%)') : ''; setTimeout(() => { if (el.isConnected) { el.style.transition = ''; if (!go) el.style.transform = ''; } }, 200); }
+    if (go) setTimeout(closeTop, el ? 150 : 0);
+    g = null;
+  });
+})();
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (window.Isbn && Isbn.isOpen()) Isbn.close(); else if (window.Scan && Scan.isOpen()) Scan.close(); else if (!sheet.hidden) closeSheet(); else if ($('.tri')) closeTri(); else closeFiche(); } });
 
 /* ---------- Recherche de couvertures (depuis le téléphone, sinon via Apps Script) ---------- */
@@ -1007,11 +1074,20 @@ function renderSettings() {
      <div class="seg" style="margin:10px 20px 0">${lieux().map(l => `<button data-act="deflieu" data-v="${esc(l)}" class="${S.lieuDefault === l ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>` +
     `<h2>Hors ligne</h2><p class="hint" id="offc" style="font-size:14px">${offText()}</p>
      <div class="btns" style="padding:0 20px"><button class="btn alt" data-act="offsync">Mettre à jour maintenant</button></div>` +
-    `<h2>Sauvegarde</h2><p class="hint" style="font-size:14px">Tes ${n} livres restent dans ton Google Sheet. Tu peux aussi en garder une copie sur ton téléphone ou ton ordinateur.</p>
-     <div class="btns" style="padding:0 20px"><button class="btn alt" data-act="export" data-v="csv">Tableau (CSV)</button><button class="btn line" data-act="export" data-v="json">Copie complète (JSON)</button></div>` +
+    `<h2>Montrer ta bibliothèque</h2><p class="hint" style="font-size:14px">Un lien à envoyer par message à tes proches : ils voient tes étagères, la vitrine et tes lectures, sans rien pouvoir modifier. Tes notes, tes phrases et tes achats restent privés.</p>
+     <div class="btns" style="padding:0 20px"><button class="btn alt" data-act="guestshare">${S.guestOn ? 'Renvoyer le lien visiteur' : 'Envoyer un lien visiteur'}</button>${S.guestOn ? '<button class="btn line" data-act="gueststop">Couper le lien</button>' : ''}</div>
+     <h2>Sur un autre appareil</h2><p class="hint" style="font-size:14px">Ton lien de connexion personnel, pour ouvrir l'appli sur ton ordinateur ou un nouveau téléphone. Ne l'envoie qu'à toi : il permet de tout modifier.</p>
+     <div class="btns" style="padding:0 20px"><button class="btn line" data-act="deviceshare">M'envoyer mon lien</button></div>` +
+    `<h2>Sauvegardes</h2>` + backupsHTML() +
+    `<p class="hint" style="font-size:14px;margin-top:14px">Une copie sur ton téléphone ou ton ordinateur :</p>
+     <div class="btns" style="padding:0 20px;margin-top:8px"><button class="btn alt" data-act="export" data-v="csv">Tableau (CSV)</button><button class="btn line" data-act="export" data-v="json">Copie complète (JSON)</button></div>` +
+    `<h2>Couvertures à l'abri</h2><p class="hint" style="font-size:14px" id="keepc">${keepText()}</p>
+     ${outside().length || KEEP.run ? `<div class="btns" style="padding:0 20px"><button class="btn alt" data-act="keep"${canDo(4.6) ? '' : ' disabled'}>${KEEP.run ? 'Arrêter' : 'Les copier dans mon Drive'}</button></div>` : ''}` +
+    `<h2>Ajouter beaucoup de livres</h2><p class="hint" style="font-size:14px">Colle une liste de titres ou un tableau : l'appli s'occupe du reste.</p>
+     <div class="btns" style="padding:0 20px"><button class="btn line" data-act="import">Importer une liste</button></div>` +
     `<h2>Version</h2><p class="hint" style="font-size:14px">Appli ${VERSION}. Script Google : ${S.srv && S.srv !== 'old' ? 'version ' + esc(S.srv) + (scriptBehind() ? ', <b style="color:var(--warm)">à mettre à jour</b>' : ', à jour') : S.srv === 'old' ? '<b style="color:var(--warm)">ancienne version</b>' : 'pas encore vérifié'}.</p>` +
-    (scriptBehind() || S.srv === 'old' ? `<div class="covact"><b>Mettre à jour le script (5 minutes, sur ordinateur)</b><p>1. Ouvre ton projet sur script.google.com. 2. Remplace tout Code.gs par la nouvelle version du dépôt (dossier apps-script). 3. Déployer > Gérer les déploiements > crayon > Nouvelle version > Déployer. Le lien ne change pas.</p>
-      <div class="btns"><a class="btn alt" href="https://github.com/BenjaminRoyerMuller/Biblioth-que-/blob/main/MISE-A-JOUR-v4.5.md" target="_blank" rel="noopener">Ouvrir le guide</a></div></div>` : '');
+    (scriptBehind() || S.srv === 'old' ? `<div class="covact"><b>Mettre à jour le script, une dernière fois (5 minutes, sur ordinateur)</b><p>1. Ouvre ton projet sur script.google.com. 2. Remplace tout Code.gs par la nouvelle version du dépôt (dossier apps-script). 3. Déployer > Gérer les déploiements > crayon > Nouvelle version > Déployer. Le lien ne change pas. Ensuite, les nouvelles versions de l'appli n'auront plus besoin de cette étape.</p>
+      <div class="btns"><a class="btn alt" href="https://github.com/BenjaminRoyerMuller/Biblioth-que-/blob/main/MISE-A-JOUR-v4.6.md" target="_blank" rel="noopener">Ouvrir le guide</a></div></div>` : '');
 }
 function download(name, text, type) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name;
@@ -1210,7 +1286,8 @@ function openScanMenu() {
   const n = INV && INV.items.length;
   openSheet(`<h3>Scanner des livres</h3><p class="msg">Vise les codes-barres au dos des livres, la caméra les lit toute seule.</p>
     <button class="choice" data-act="sinv"><b>${n ? 'Reprendre l\'inventaire' : 'Inventaire'}</b><span>${n ? n + ' livre' + (n > 1 ? 's' : '') + ' déjà scanné' + (n > 1 ? 's' : '') + ', pas encore ajouté' + (n > 1 ? 's' : '') + '.' : 'Ajoute des livres en rafale, par exemple toute une étagère de Levallois.'}</span>${IC.chev}</button>
-    <button class="choice" data-act="sshop"><b>En librairie</b><span>Est-ce que je l'ai déjà ? Est-ce qu'il me manque dans la série ?</span>${IC.chev}</button>`);
+    <button class="choice" data-act="sshop"><b>En librairie</b><span>Est-ce que je l'ai déjà ? Est-ce qu'il me manque dans la série ?</span>${IC.chev}</button>
+    <button class="choice" data-act="import"><b>Importer une liste</b><span>Pas de code-barres ? Colle une liste de titres, ou un tableau.</span>${IC.chev}</button>`);
 }
 
 /* ---------- Lectures passées ---------- */
@@ -1492,7 +1569,7 @@ const tagsOf = b => { const seen = new Set(); return String((b && b.etiquettes) 
 const hasTag = (b, t) => tagsOf(b).some(x => norm(x) === norm(t));
 const srvNum = () => parseFloat(S.srv) || 0;
 const tagsOnServer = () => srvNum() >= 4.5;
-const scriptBehind = () => S.online && !!S.srv && srvNum() < 4.5;
+const scriptBehind = () => S.online && !S.guest && !!S.srv && srvNum() < 4.6;
 /* Toutes les étiquettes, avec leur nombre de livres (dans la liste donnée), les plus utilisées d'abord. */
 function allTags(list) {
   const m = new Map();
@@ -1511,23 +1588,46 @@ function setTagsMany(changes, msg) {
   const before = changes.map(c => ({ id: c.b.id, v: c.b.etiquettes || '' }));
   const ops = changes.map(c => {
     const v = c.tags.join(', '); c.b.etiquettes = v;
-    if (!tagsOnServer()) S.tagsLocal[c.b.id] = v;
-    return { a: 'update', args: [c.b.id, { etiquettes: v }] };
-  });
-  store.set('tagsLocal', S.tagsLocal);
-  enqueue('batch', [ops]); render(); refreshFiche();
+    const send = notePending(c.b.id, { etiquettes: v });
+    return send.etiquettes != null ? { a: 'update', args: [c.b.id, send] } : null;
+  }).filter(Boolean);
+  if (ops.length) enqueue('batch', [ops]); else save();
+  render(); refreshFiche();
   if (msg) toast(msg, () => setTagsMany(before.map(x => ({ b: byId(x.id), tags: tagsOf({ etiquettes: x.v }) }))));
 }
-/* Le Sheet n'a pas encore la colonne (script pas à jour) : les étiquettes restent sur le téléphone et partent dès que possible. */
-function mergeLocalTags(v) {
-  const ids = Object.keys(S.tagsLocal); if (!ids.length) return;
-  ids.forEach(id => {
-    const b = S.books.find(x => x.id === id); if (!b) return;
-    if (parseFloat(v) >= 4.5) { if ((b.etiquettes || '') !== S.tagsLocal[id]) S.queue.push({ a: 'update', args: [id, { etiquettes: S.tagsLocal[id] }] }); }
-    b.etiquettes = S.tagsLocal[id];
+/* v4.6 : un champ que le script ne connaît pas encore reste sur le téléphone, puis part dès que le script est à jour. */
+const FIELD_MIN = { etiquettes: 4.5, pile: 4.6, etoiles: 4.6 };
+function setPref(k, v) {
+  S.prefs[k] = v; S.prefsDirty = true; store.set('prefs', S.prefs); store.set('prefsDirty', true);
+  enqueue('prefs', [{ [k]: v }]);
+}
+function saveTagX() { store.set('tagX', S.tagX); setPref('tagX', S.tagX); }
+/* Renvoie ce qui peut partir tout de suite au script ; le reste attend sur le téléphone. */
+function notePending(id, f) {
+  const send = {}; let n = 0;
+  Object.keys(f).forEach(k => {
+    const late = FIELD_MIN[k] && srvNum() < FIELD_MIN[k];
+    if (late && !(k === 'etoiles' && /^\d?$/.test(f[k]))) { (S.pend[id] = S.pend[id] || {})[k] = f[k]; n++; }
+    else { send[k] = f[k]; if (S.pend[id]) delete S.pend[id][k]; }
   });
-  if (parseFloat(v) >= 4.5) S.tagsLocal = {};
-  store.set('tagsLocal', S.tagsLocal);
+  if (n || S.pend[id]) { if (S.pend[id] && !Object.keys(S.pend[id]).length) delete S.pend[id]; store.set('pend', S.pend); }
+  return send;
+}
+function mergePending(v) {
+  const ids = Object.keys(S.pend); if (!ids.length) return;
+  const sv = parseFloat(v) || 0;
+  ids.forEach(id => {
+    const b = S.books.find(x => x.id === id), f = S.pend[id];
+    if (!b) { delete S.pend[id]; return; }
+    const ready = {};
+    Object.keys(f).forEach(k => {
+      if (sv >= (FIELD_MIN[k] || 0)) { if ((b[k] || '') !== f[k]) ready[k] = f[k]; b[k] = f[k]; delete f[k]; }
+      else b[k] = f[k];                               // script encore ancien : on garde la valeur du téléphone
+    });
+    if (Object.keys(ready).length) S.queue.push({ a: 'update', args: [id, ready] });
+    if (!Object.keys(f).length) delete S.pend[id];
+  });
+  store.set('pend', S.pend);
 }
 
 /* Puces de filtre sous les lieux : type (BD, Manga…) et étiquettes, combinables avec le lieu. */
@@ -1544,7 +1644,7 @@ function chipsHTML() {
     (S.ftype && typeHTML ? typeHTML + '<i class="csep"></i>' : '') +
     tags.map(x => chip('ftag', x.t, x.t, x.n, S.ftags.some(t => norm(t) === norm(x.t)))).join('') +
     `<button class="chip add" data-act="tags">${tags.length ? '+ Étiquette' : '+ Créer un filtre'}</button>` +
-    (!S.ftype && typeHTML ? '<i class="csep"></i>' + typeHTML : '') + '</div>';
+    (!S.ftype && typeHTML ? (tags.length || !S.guest ? '<i class="csep"></i>' : '') + typeHTML : '') + '</div>';
 }
 function toggleTagFilter(t) {
   const i = S.ftags.findIndex(x => norm(x) === norm(t));
@@ -1582,7 +1682,7 @@ function drawTags() {
   if (TG.mode !== 'list') return drawPick();
   const tags = allTags(S.books), sug = suggestions();
   p.innerHTML = `<h3>Étiquettes</h3><p class="msg">Crée tes propres collections : elles deviennent des filtres dans la Bibliothèque, à combiner avec le lieu et le type. Un livre peut en avoir plusieurs.</p>` +
-    (scriptBehind() ? `<p class="msg" style="color:var(--warm)">Ton script Google n'est pas encore à jour : tes étiquettes restent sur ce téléphone en attendant (voir Réglages).</p>` : '') +
+    (scriptBehind() ? `<p class="msg" style="color:var(--warm)">Ton script Google n'est pas encore à jour : tes changements restent sur ce téléphone en attendant (voir Réglages).</p>` : '') +
     (sug.tags.length || sug.manga.length ? `<label>Repérés pour toi</label><div class="list">` +
       sug.tags.map(x => `<button class="li" data-act="tgsug" data-v="${x.i}">${stackMini(x.list)}<div style="margin-left:12px"><b>${esc(x.s.tag)}</b><small>${x.list.length} livre${x.list.length > 1 ? 's' : ''} · ${esc(x.s.why)}</small></div>${IC.chev}</button>`).join('') +
       (sug.manga.length ? `<button class="li" data-act="tgmanga">${stackMini(sug.manga)}<div style="margin-left:12px"><b>Mangas rangés en BD</b><small>${sug.manga.length} livre${sug.manga.length > 1 ? 's' : ''} · à passer en type Manga ?</small></div>${IC.chev}</button>` : '') +
@@ -1653,7 +1753,7 @@ function pickSave() {
   if (TG.seed != null) markSeen(norm(SEEDS[TG.seed].tag));
   S.tagX = S.tagX.filter(t => norm(t) !== norm(old) && norm(t) !== norm(name));
   if (!TG.sel.size) S.tagX.push(name);
-  store.set('tagX', S.tagX);
+  saveTagX();
   const fi = S.ftags.findIndex(t => norm(t) === norm(old)); if (fi >= 0) { S.ftags[fi] = name; saveFilters(); }
   closeSheet();
   if (changes.length) setTagsMany(changes, '« ' + name + ' » : ' + TG.sel.size + ' livre' + (TG.sel.size > 1 ? 's' : ''));
@@ -1661,7 +1761,7 @@ function pickSave() {
 }
 function pickDelete() {
   const old = TG.orig, changes = S.books.filter(b => hasTag(b, old)).map(b => ({ b, tags: tagsOf(b).filter(t => norm(t) !== norm(old)) }));
-  S.tagX = S.tagX.filter(t => norm(t) !== norm(old)); store.set('tagX', S.tagX);
+  S.tagX = S.tagX.filter(t => norm(t) !== norm(old)); saveTagX();
   S.ftags = S.ftags.filter(t => norm(t) !== norm(old)); saveFilters();
   closeSheet();
   if (changes.length) setTagsMany(changes, 'Étiquette « ' + old + ' » supprimée'); else render();
@@ -1689,7 +1789,7 @@ function ficheTagToggle(id, t, force) {
   const b = byId(id); if (!b) return;
   const on = force != null ? force : !hasTag(b, t);
   const next = tagsOf(b).filter(x => norm(x) !== norm(t)); if (on) next.push(t);
-  S.tagX = S.tagX.filter(x => norm(x) !== norm(t)); store.set('tagX', S.tagX);
+  S.tagX = S.tagX.filter(x => norm(x) !== norm(t)); saveTagX();
   setTagsMany([{ b, tags: next }]); drawFicheTags(id);
 }
 
@@ -1717,7 +1817,7 @@ function records() {
   if (topM && topM[1] > 1) out.push({ k: 'Meilleur mois', v: topM[1] + ' livres', sub: monthText(topM[0]) });
   const re = S.books.map(b => ({ b, n: reads(b).filter(r => r.e === 'lu').length })).filter(x => x.n > 1).sort((a, b) => b.n - a.n)[0];
   if (re) out.push({ k: 'Le plus relu', v: re.n + ' fois', b: re.b });
-  const top5 = mine.filter(b => +b.etoiles === 5).length; if (top5) out.push({ k: 'Coups de cœur', v: top5 + ' × 5 étoiles' });
+  const top5 = mine.filter(b => starsOf(b) === 5).length; if (top5) out.push({ k: 'Coups de cœur', v: top5 + ' × 5 étoiles' });
   return out;
 }
 function yearAgo() {
@@ -1777,6 +1877,204 @@ function achatsHTML(y) {
     (top.length ? `<div class="bars" style="margin-top:12px">${top.map(([a, n]) => `<div class="bar" style="grid-template-columns:minmax(0,9em) minmax(0,1fr) 2em"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a)}</span><i style="width:${n / mx * 100}%;background:var(--warm)"></i><em>${n}</em></div>`).join('')}</div>` : '');
 }
 
+/* ================= v4.6 : pile à lire, objectif de l'année ================= */
+const pileList = () => owned().filter(b => +b.pile > 0 && !current(b)).sort((a, b) => +a.pile - +b.pile);
+const inPile = b => +b.pile > 0;
+function pileSet(order) {                     // order : liste d'ids dans l'ordre voulu
+  const ops = [];
+  order.forEach((id, i) => { const b = byId(id); if (b && String(b.pile) !== String(i + 1)) { b.pile = String(i + 1); const s = notePending(id, { pile: b.pile }); if (s.pile) ops.push({ a: 'update', args: [id, s] }); } });
+  if (ops.length) enqueue('batch', [ops]); else save();
+}
+function pileAdd(b) {
+  if (!b || inPile(b)) return;
+  const l = pileList(); b.pile = String((l.length ? +l[l.length - 1].pile : 0) + 1);
+  const s = notePending(b.id, { pile: b.pile }); if (s.pile) enqueue('update', [b.id, s]); else save();
+}
+function pileRemove(b) {
+  if (!b || !inPile(b)) return;
+  b.pile = ''; const s = notePending(b.id, { pile: '' }); if (s.pile != null) enqueue('update', [b.id, s]); else save();
+  pileSet(pileList().map(x => x.id));
+}
+function pileHTML() {
+  if (S.guest) return '';
+  const p = pileList();
+  if (!p.length) return `<button class="nudge pilenudge" data-act="pileopen"><span style="flex:1"><b>Ta pile à lire</b><span>Choisis tes prochains livres : ils t'attendront ici.</span></span>${IC.chev}</button>`;
+  return `<div class="pile"><div class="pilehd"><b>À lire</b><span>${p.length}</span><button class="linkish" data-act="pileopen">Gérer</button></div>
+    <div class="pilerow">${p.map(b => bookHTML(b, { tag: S.lieu !== 'Tous' && b.lieu && b.lieu !== S.lieu ? b.lieu : '' })).join('')}<button class="pileadd" data-act="pileopen" aria-label="Ajouter à la pile">+</button></div></div>`;
+}
+/* Que lire ensuite : la suite des séries entamées d'abord, puis ce qui est sous la main. */
+function pileSuggest(q) {
+  const here = S.lieu !== 'Tous' && S.lieu !== 'Vitrine' ? S.lieu : S.lieuDefault;
+  const pool = owned().filter(b => !inPile(b) && !current(b) && !isRead(b));
+  if (q) { const n = norm(q); return pool.filter(b => norm([b.titre, b.auteur, b.tome, b.etiquettes].join(' ')).includes(n)).slice(0, 30); }
+  const next = [];
+  groupsOf(owned()).forEach(g => {
+    if (g.books.length < 2 || !g.books.some(isRead)) return;
+    const b = g.books.find(x => !isRead(x) && !current(x) && !inPile(x)); if (b) next.push(b);
+  });
+  const rest = pool.filter(b => !next.includes(b)).sort((a, b) => ((b.lieu === here) - (a.lieu === here)) || (h01(a.id + today()) - h01(b.id + today())));
+  return next.sort((a, b) => (b.lieu === here) - (a.lieu === here)).concat(rest).slice(0, 12);
+}
+let PQ = '';
+function openPile() { PQ = ''; openSheet('<div id="pilep"></div>'); drawPile(); }
+function drawPile() {
+  const p = $('#pilep'); if (!p) return;
+  const l = pileList(), sug = pileSuggest(PQ);
+  p.innerHTML = `<h3>Ta pile à lire</h3><p class="msg">Les prochains livres que tu veux lire, dans l'ordre. Un livre commencé quitte la pile tout seul.</p>
+    ${l.length ? `<div class="list">${l.map((b, i) => `<div class="li"><span class="pnum">${i + 1}</span>${coverHTML(b)}<div><b>${esc(b.titre)}${b.tome ? ' · ' + esc(b.tome) : ''}</b><small>${esc([b.auteur, b.lieu].filter(Boolean).join(' · '))}</small></div>
+      <button class="round sm" data-act="pileup" data-id="${esc(b.id)}" aria-label="Monter"${i ? '' : ' disabled'}><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button><button class="round sm" data-act="piledel" data-id="${esc(b.id)}" aria-label="Retirer de la pile">${IC.x}</button></div>`).join('')}</div>` : ''}
+    <label>${PQ ? 'Résultats' : 'Que lire ensuite ?'}</label>
+    <label class="search" style="margin:0 0 6px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="pile-q" type="search" placeholder="Chercher dans tes non-lus" value="${esc(PQ)}" autocomplete="off" aria-label="Chercher un livre"></label>
+    <div class="list" id="pilesug">${pileSugHTML(sug)}</div>`;
+}
+const pileSugHTML = sug => sug.map(b => `<button class="li" data-act="pileadd" data-id="${esc(b.id)}">${coverHTML(b)}<div><b>${esc(b.titre)}${b.tome ? ' · ' + esc(b.tome) : ''}</b><small>${esc([b.auteur, b.lieu].filter(Boolean).join(' · '))}</small></div><span class="padd">+</span></button>`).join('') || '<p class="msg">Rien à proposer : tout est lu ou déjà dans la pile.</p>';
+
+/* Objectif de l'année : un nombre de livres, une jauge, le rythme. */
+const goalOf = y => +((S.prefs.goals || {})[y]) || 0;
+function goalHTML(y) {
+  const g = goalOf(y), cy = String(new Date().getFullYear()), done = finishedIn(y).length;
+  if (!g) {
+    if (S.guest || (y !== cy && y !== String(+cy + 1))) return '';
+    return `<button class="nudge" data-act="goal" data-v="${y}"><span style="flex:1"><b>Un objectif pour ${y} ?</b><span>Choisis combien de livres tu veux lire cette année.</span></span>${IC.chev}</button>`;
+  }
+  const now = new Date(), start = new Date(+y, 0, 1), end = new Date(+y + 1, 0, 1);
+  const frac = Math.max(0, Math.min(1, (now - start) / (end - start)));
+  const expect = g * frac, diff = Math.round(done - expect), left = Math.max(0, g - done);
+  const monthsLeft = Math.max(1, 12 - (y === cy ? now.getMonth() : 0));
+  const pace = done >= g ? 'Objectif atteint. Bravo.' : y > cy ? 'L\'année n\'a pas commencé.' : y < cy ? (left + ' de moins que prévu.') :
+    (diff > 0 ? diff + ' d\'avance sur ton rythme' : diff < 0 ? -diff + ' de retard sur ton rythme' : 'Pile dans le rythme') + (monthsLeft > 1 ? ` · encore ${left}, environ ${Math.ceil(left / monthsLeft)} par mois` : ` · encore ${left} d'ici la fin de l'année`);
+  return `<button class="goal" data-act="goal" data-v="${y}"><div class="gh"><span>Objectif ${y}</span><b>${done}<em> / ${g}</em></b></div>
+    <div class="gbar"><i style="width:${Math.min(100, done / g * 100)}%"></i>${y === cy && done < g ? `<u style="left:${frac * 100}%"></u>` : ''}</div><small>${pace}</small></button>`;
+}
+let GY = null;
+function openGoal(y) { GY = y; openSheet('<div id="goalp"></div>'); drawGoal(); }
+function drawGoal() {
+  const p = $('#goalp'); if (!p) return;
+  const g = goalOf(GY), last = finishedIn(String(+GY - 1)).length;
+  p.innerHTML = `<h3>Objectif ${GY}</h3><p class="msg">Combien de livres veux-tu finir en ${GY} ?${last ? ` L'an dernier : ${last}.` : ''}</p>
+    <div class="tgset">${[12, 24, 36, 52].map(n => `<button class="chip${g === n ? ' on' : ''}" data-act="goalset" data-v="${n}">${n} <span>${n === 12 ? '1 par mois' : n === 24 ? '2 par mois' : n === 36 ? '3 par mois' : '1 par semaine'}</span></button>`).join('')}</div>
+    <form id="goalform" class="tgnew"><input id="goal-n" type="number" inputmode="numeric" min="1" max="999" value="${g || ''}" placeholder="Autre nombre" aria-label="Nombre de livres"><button class="btn" type="submit">Enregistrer</button></form>
+    ${g ? '<div class="btns"><button class="btn danger" data-act="goalset" data-v="0">Retirer l\'objectif</button></div>' : ''}`;
+}
+function goalSet(n) {
+  const goals = Object.assign({}, S.prefs.goals || {});
+  if (n > 0) goals[GY] = Math.min(999, n); else delete goals[GY];
+  setPref('goals', goals); closeSheet(); render();
+  toast(n > 0 ? 'Objectif ' + GY + ' : ' + n + ' livres' : 'Objectif retiré');
+}
+/* ================= v4.6 : tout depuis l'appli ================= */
+const canDo = v => srvNum() >= v;
+/* ---------- Sauvegardes ---------- */
+let BK = { list: null, msg: '', confirm: null, busy: false };
+async function loadBackups() {
+  if (!canDo(4.6)) return;
+  try { BK.list = await call('backups'); } catch (e) { BK.msg = 'Impossible de lire les sauvegardes : ' + e.message; }
+  if (S.tab === 'settings') render();
+}
+function backupsHTML() {
+  if (!canDo(4.6)) return `<p class="hint" style="font-size:14px">Avec le script à jour, l'appli fait une copie complète chaque semaine dans ton Drive, et tu peux revenir en arrière ici.</p>`;
+  const l = BK.list;
+  return `<p class="hint" style="font-size:14px">Une copie complète de tes livres part dans ton Drive chaque semaine, toute seule (dossier « Ma bibliothèque · sauvegardes », les 12 dernières sont gardées).</p>
+    <div class="btns" style="padding:0 20px"><button class="btn alt" data-act="bknow"${BK.busy ? ' disabled' : ''}>${BK.busy ? 'Sauvegarde…' : 'Sauvegarder maintenant'}</button></div>
+    ${BK.msg ? `<p class="hint" style="margin-top:8px;color:var(--warm)">${esc(BK.msg)}</p>` : ''}
+    ${l == null ? '<p class="hint" style="margin-top:10px">Lecture des sauvegardes…</p>' : l.length ? `<div class="list" style="padding:0 20px">${l.slice(0, 6).map(f => `<div class="li bk"><div><b>${esc(fmtDate(f.at.slice(0, 10)))} à ${esc(f.at.slice(11, 16).replace(':', 'h'))}</b><small>${/auto/.test(f.name) ? 'automatique' : /avant restauration/.test(f.name) ? 'avant une restauration' : 'manuelle'} · ${Math.max(1, Math.round(f.size / 1024))} Ko</small></div>
+      <button class="btn ${BK.confirm === f.id ? 'danger' : 'line'} sm" data-act="bkrestore" data-v="${esc(f.id)}">${BK.confirm === f.id ? 'Confirmer' : 'Restaurer'}</button></div>`).join('')}</div>
+      ${BK.confirm ? '<p class="hint" style="margin-top:6px">Restaurer remplace tous tes livres par cette copie. L\'état actuel est sauvegardé juste avant, par sécurité.</p>' : ''}` : '<p class="hint" style="margin-top:10px">Pas encore de sauvegarde.</p>'}`;
+}
+async function backupNow() {
+  BK.busy = true; BK.msg = ''; render();
+  try { BK.list = await call('backup', ['manuelle']); toast('Sauvegarde faite dans ton Drive'); }
+  catch (e) { BK.msg = /Drive|autoris/i.test(e.message) ? 'Ton Drive n\'est pas autorisé : exécute autoriserDrive dans le script (voir le guide).' : e.message; }
+  BK.busy = false; render();
+}
+async function restoreFrom(id) {
+  if (BK.confirm !== id) { BK.confirm = id; return render(); }
+  BK.confirm = null; BK.busy = true; render(); toast('Restauration en cours…');
+  try { await flush(); const r = await call('restoreBackup', [id]); toast(r.books + ' livres restaurés'); S.queue = []; save(); await refresh(); BK.list = null; loadBackups(); }
+  catch (e) { BK.msg = 'Restauration impossible : ' + e.message; }
+  BK.busy = false; render();
+}
+
+/* ---------- Couvertures à l'abri dans ton Drive ---------- */
+const isDrive = c => /^https:\/\/(lh3\.googleusercontent\.com|drive\.google\.com)\//.test(c || '');
+const outside = () => S.books.filter(b => /^https:\/\//.test(b.couverture || '') && !isDrive(b.couverture));
+const KEEP = { run: false, done: 0, fail: 0, total: 0 };
+async function keepCovers() {
+  if (KEEP.run) { KEEP.run = false; return render(); }
+  const list = outside(); KEEP.run = true; KEEP.done = 0; KEEP.fail = 0; KEEP.total = list.length; render();
+  for (const b of list) {
+    if (!KEEP.run) break;
+    try {
+      const r = await call('keep', [b.couverture, b.titre + (b.tome ? ' ' + b.tome : '')]);
+      const url = r && r.id ? await driveUrl(r.id) : '';
+      if (url && byId(b.id)) { const was = b.couverture; tints[(url).slice(0, 120) + url.length] = tints[(was || '').slice(0, 120) + (was || '').length]; patch(b.id, { couverture: url }); KEEP.done++; }
+      else KEEP.fail++;
+    } catch (e) { KEEP.fail++; if (e.server && /Drive|autoris/i.test(e.message)) { KEEP.run = false; toast('Autorise d\'abord Drive dans le script (voir le guide).'); break; } }
+    const el = $('#keepc'); if (el) el.textContent = keepText();
+  }
+  KEEP.run = false; render();
+  if (KEEP.done) toast(KEEP.done + ' couverture' + (KEEP.done > 1 ? 's' : '') + ' à l\'abri dans ton Drive');
+}
+const keepText = () => KEEP.run ? `En cours : ${KEEP.done + KEEP.fail} sur ${KEEP.total}${KEEP.fail ? ' (' + KEEP.fail + ' introuvables)' : ''}. Garde l'appli ouverte.` :
+  (n => n ? `${n} couverture${n > 1 ? 's viennent' : ' vient'} encore d'un site extérieur (Google Books, Open Library…). Si ce site change, elle disparaîtrait.` : 'Toutes tes couvertures sont dans ton Drive.')(outside().length);
+
+/* ---------- Importer une liste ---------- */
+let IMP = null;
+function openImport() { IMP = { text: '', lieu: S.lieuDefault, type: 'BD', statut: 'possede', rows: [] }; openSheet('<div id="impp"></div>'); drawImport(); }
+function parseImport(text) {
+  const lines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  if (!lines.length) return [];
+  const sep = l => l.includes('\t') ? '\t' : l.includes(';') ? ';' : l.includes(',') && lines.length > 1 && lines.every(x => x.split(',').length === lines[0].split(',').length) ? ',' : null;
+  const cells = l => { const sp = sep(l); if (!sp) return [l]; const out = []; let c = '', q = false; for (const ch of l) { if (ch === '"') { q = !q; continue; } if (ch === sp && !q) { out.push(c.trim()); c = ''; continue; } c += ch; } out.push(c.trim()); return out; };
+  let head = null, first = cells(lines[0]).map(norm);
+  if (first.includes('titre')) { head = first; lines.shift(); }
+  return lines.map(l => {
+    const c = cells(l);
+    if (head) { const o = {}; head.forEach((h, i) => { if (h && c[i] != null) o[h.replace(/ /g, '_')] = c[i]; }); return o; }
+    let [titre, tome, auteur] = c;
+    if (c.length === 1) { const s = splitTome(titre); titre = s.titre; tome = s.tome; }   // « Blacksad 3 » ou « Blacksad, tome 3 »
+    return { titre, tome: tome || '', auteur: auteur || '' };
+  }).filter(o => o.titre);
+}
+function drawImport() {
+  const p = $('#impp'); if (!p) return;
+  const rows = IMP.rows = parseImport(IMP.text);
+  const dups = rows.filter(r => findDup(r.titre, r.tome || '', r.isbn || '')).length;
+  p.innerHTML = `<h3>Importer une liste</h3><p class="msg">Colle une liste : un livre par ligne, « Titre ; tome ; auteur » (le tome et l'auteur sont facultatifs). Un tableau copié depuis un Sheet ou un CSV marche aussi.</p>
+    <textarea id="imp-t" rows="6" placeholder="Blacksad ; 1 ; Canales, Guarnido&#10;Blacksad ; 2&#10;L'Arabe du futur ; 1 ; Riad Sattouf">${esc(IMP.text)}</textarea>
+    <label>Ces livres sont</label><div class="seg"><button data-act="impst" data-v="possede" class="${IMP.statut === 'possede' ? 'on' : ''}">À moi</button><button data-act="impst" data-v="wishlist" class="${IMP.statut === 'wishlist' ? 'on' : ''}">Des envies</button></div>
+    <div class="pair">${IMP.statut === 'possede' ? `<div><label for="imp-l">Lieu</label><select id="imp-l">${lieux().map(l => `<option${l === IMP.lieu ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></div>` : '<div></div>'}
+      <div><label for="imp-ty">Type</label><select id="imp-ty">${TYPES.map(t => `<option${t === IMP.type ? ' selected' : ''}>${t}</option>`).join('')}</select></div></div>
+    <p class="msg" id="imp-c">${impCount(rows, dups)}</p>
+    ${rows.length ? `<div class="list impl">${rows.slice(0, 40).map(r => `<div class="li"><div><b>${esc(r.titre)}${r.tome ? ' · ' + esc(r.tome) : ''}</b><small>${esc(r.auteur || '')}${findDup(r.titre, r.tome || '', r.isbn || '') ? ' · <b style="color:var(--warm);display:inline">déjà là, ignoré</b>' : ''}</small></div></div>`).join('')}${rows.length > 40 ? `<p class="msg">… et ${rows.length - 40} autres</p>` : ''}</div>` : ''}
+    <div class="btns"><button class="btn" data-act="impgo"${rows.length - dups > 0 ? '' : ' disabled'}>Ajouter ${rows.length - dups} livre${rows.length - dups > 1 ? 's' : ''}</button></div>
+    <p class="hint" style="padding:0;margin-top:8px">Les couvertures se cherchent ensuite toutes seules depuis l'écran Couvertures.</p>`;
+}
+const impCount = (rows, dups) => rows.length ? `${rows.length} ligne${rows.length > 1 ? 's' : ''} lue${rows.length > 1 ? 's' : ''}${dups ? `, dont ${dups} déjà dans ta bibliothèque` : ''}.` : 'Rien à importer pour l\'instant.';
+function importGo() {
+  const rows = IMP.rows.filter(r => !findDup(r.titre, r.tome || '', r.isbn || ''));
+  if (!rows.length) return;
+  const list = rows.map(r => Object.assign({ type: IMP.type, statut: IMP.statut, lieu: IMP.statut === 'wishlist' ? '' : IMP.lieu, verifie: 'oui' }, r, { id: undefined }));
+  list.forEach(o => { if (!TYPES.includes(o.type)) o.type = IMP.type; });
+  const added = addMany(list); closeSheet();
+  toast(added.length + ' livre' + (added.length > 1 ? 's ajoutés' : ' ajouté'), () => { added.forEach(r => removeLocal(r.id)); });
+}
+
+/* ---------- Montrer à quelqu'un / autre appareil ---------- */
+const linkFor = (kind, url, key) => location.origin + location.pathname + '#' + kind + '=' + btoa(url + '|' + key).replace(/\+/g, '-').replace(/\//g, '_');
+async function shareLink(title, text, url) {
+  try { if (navigator.share) { await navigator.share({ title, text, url }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(url); toast('Lien copié : colle-le dans un message.'); } catch (e) { prompt('Copie ce lien :', url); }
+}
+async function guestShare() {
+  if (!canDo(4.6)) return toast('Mets d\'abord le script Google à jour (Réglages).');
+  try { const r = await call('guest'); S.guestOn = true; render(); shareLink('Ma bibliothèque', 'Voici ma bibliothèque : touche le lien pour la regarder (tu ne peux rien modifier).', linkFor('visite', r.url, r.key)); }
+  catch (e) { toast('Impossible de créer le lien : ' + e.message); }
+}
+async function guestStop() {
+  try { await call('guestOff'); S.guestOn = false; render(); toast('Lien visiteur coupé : il ne marche plus.'); } catch (e) { toast(e.message); }
+}
+function deviceShare() { shareLink('Ma bibliothèque', 'Mon lien de connexion (privé)', linkFor('connexion', S.cfg.url, S.cfg.key)); }
 let undoFn = null, toastH;
 function toast(t, undo) {
   $('#toastT').textContent = t; undoFn = undo || null; $('#undo').hidden = !undo; $('#toast').hidden = false;
@@ -1785,17 +2083,38 @@ function toast(t, undo) {
 $('#undo').addEventListener('click', () => { const f = undoFn; $('#toast').hidden = true; undoFn = null; if (f) f(); });
 
 /* ================= Événements ================= */
+const GUEST_OK = new Set(['open', 'close', 'flip', 'series', 'search', 'lieu', 'month', 'ftype', 'ftag', 'fclear', 'view', 'vitk', 'dphoto', 'sclose', 'ftagfilter', 'connect', 'paste']);
 document.addEventListener('click', async e => {
   const t = e.target.closest('[data-act],[data-tab],#add'); if (!t) return;
-  if (t.id === 'add') return openAdd();
+  if (t.id === 'add') return S.guest ? null : openAdd();
   if (t.dataset.tab) { S.tab = t.dataset.tab; store.set('tab', S.tab); S.searching = false; S.q = ''; window.scrollTo(0, 0); return render(); }
   const act = t.dataset.act, id = t.dataset.id, v = t.dataset.v, b = id ? byId(id) : ficheId ? byId(ficheId) : null;
+  if (S.guest && !GUEST_OK.has(act)) return;   // lien visiteur : on regarde seulement
   switch (act) {
     case 'open':
+      ficheFrom = !sheet.hidden && $('#serp') && serKey ? serKey : null;   // on reviendra à la série
       if (!sheet.hidden) closeSheet();
       t.classList.add('pull');
       if (t.classList.contains('sp')) { setTimeout(() => openFiche(id, t), 170); setTimeout(() => t.classList.remove('pull'), 700); return; }
       setTimeout(() => t.classList.remove('pull'), 300); return openFiche(id, t);
+    /* v4.6 */
+    case 'pileopen': return swapTo(openPile);
+    case 'pileadd': { const x = byId(id); pileAdd(x); render(); drawPile(); return; }
+    case 'piledel': { const x = byId(id); pileRemove(x); render(); refreshFiche(); return drawPile(); }
+    case 'pileup': { const l = pileList().map(x => x.id), i = l.indexOf(id); if (i > 0) { l.splice(i, 1); l.splice(i - 1, 0, id); pileSet(l); render(); drawPile(); } return; }
+    case 'pile': { if (inPile(b)) { pileRemove(b); toast('Retiré de ta pile'); } else { pileAdd(b); toast('Ajouté à ta pile à lire', () => { pileRemove(b); render(); refreshFiche(); }); } render(); return refreshFiche(); }
+    case 'goal': return openGoal(v);
+    case 'goalset': return goalSet(+v);
+    case 'bknow': return backupNow();
+    case 'bkrestore': return restoreFrom(v);
+    case 'keep': return keepCovers();
+    case 'import': return swapTo(openImport);
+    case 'impst': IMP.statut = v; IMP.text = $('#imp-t').value; return drawImport();
+    case 'impgo': return importGo();
+    case 'guestshare': return guestShare();
+    case 'gueststop': return guestStop();
+    case 'deviceshare': return deviceShare();
+    case 'paste': { try { const txt = await navigator.clipboard.readText(); $('#link').value = txt; const c = readConnect(txt); if (c) return connect(c); $('#wmsg').textContent = 'Ce lien ne ressemble pas à un lien de connexion.'; } catch (err) { $('#wmsg').textContent = 'Colle le lien dans la case, puis touche Se connecter.'; } return; }
     /* v4.5 */
     case 'ftype': S.ftype = S.ftype === v ? '' : v; saveFilters(); return render();
     case 'ftag': return toggleTagFilter(v);
@@ -1836,7 +2155,7 @@ document.addEventListener('click', async e => {
     case 'drop': { const rs = reads(b); const r = rs.find(x => x.e === 'encours'); r.e = 'abandon'; r.f = today(); return setReads(b, rs, 'Lecture abandonnée'); }
     case 'readpast': { const rs = reads(b); rs.push({ d: '', f: '', e: 'lu' }); setReads(b, rs, 'Noté comme lu. Tu peux préciser la date plus bas.'); return; }
     case 'delread': { const rs = reads(b); rs.splice(+v, 1); return setReads(b, rs, 'Lecture supprimée'); }
-    case 'star': { const n = +v === +b.etoiles ? '' : String(v); return patch(b.id, { etoiles: n }); }
+    case 'star': { const r = t.getBoundingClientRect(), half = e.clientX && e.clientX - r.left < r.width / 2, x = +v - (half ? .5 : 0); const n = x === starsOf(b) ? '' : String(x); return patch(b.id, { etoiles: n }); }
     case 'bought': return buy(b);
     case 'towish': return patch(b.id, { statut: 'wishlist' }, 'Déplacé dans tes envies');
     case 'delete': return removeLocal(b.id);
@@ -1895,7 +2214,7 @@ document.addEventListener('click', async e => {
     case 'vdest': S.valise.dest = v; saveValise(); return render();
     case 'vtog': { const V = S.valise, i = V.ids.indexOf(id); if (i < 0) V.ids.push(id); else V.ids.splice(i, 1); saveValise(); return render(); }
     case 'vunpack': return unpack();
-    case 'settings': if (S.tab !== 'settings') S.prevTab = S.tab; S.tab = 'settings'; window.scrollTo(0, 0); return render();
+    case 'settings': if (S.tab !== 'settings') S.prevTab = S.tab; S.tab = 'settings'; window.scrollTo(0, 0); BK.confirm = null; if (BK.list == null) loadBackups(); return render();
     case 'setclose': S.tab = S.prevTab && S.prevTab !== 'settings' ? S.prevTab : 'bilan'; window.scrollTo(0, 0); return render();
     case 'deflieu': S.lieuDefault = v; store.set('lieuDef', v); return render();
     case 'offsync': warmCovers(true); toast('Enregistrement des couvertures en cours…'); return;
@@ -1922,6 +2241,8 @@ document.addEventListener('click', async e => {
 });
 document.addEventListener('input', e => {
   if (e.target.id === 'q') { S.q = e.target.value; updateSearch(); }
+  if (e.target.id === 'pile-q') { PQ = e.target.value; const l = $('#pilesug'); if (l) l.innerHTML = pileSugHTML(pileSuggest(PQ)); }
+  if (e.target.id === 'imp-t' && IMP) { IMP.text = e.target.value; clearTimeout(IMP.h); IMP.h = setTimeout(() => { const pos = e.target.selectionStart; drawImport(); const t = $('#imp-t'); if (t) { t.focus(); t.setSelectionRange(pos, pos); } }, 500); }
   if (e.target.id === 'tg-q' && TG) { TG.q = e.target.value; const l = $('#tglist'); if (l) l.innerHTML = pickRows(); }
   if (e.target.id === 'tg-name' && TG) TG.name = e.target.value;
   if (e.target.id === 'vq') { S.vq = e.target.value; const l = $('#vlist'); if (l) l.innerHTML = vlistHTML(); }
@@ -1929,7 +2250,10 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', async e => {
   const t = e.target, b = ficheId && byId(ficheId);
+  if (S.guest && !['sort', 'year', 'link'].includes(t.id)) return;
   if (t.id === 'sort') { S.sort = t.value; store.set('sort', S.sort); return render(); }
+  if (t.id === 'imp-l' && IMP) { IMP.lieu = t.value; return; }
+  if (t.id === 'imp-ty' && IMP) { IMP.type = t.value; return; }
   if (t.id === 'year') { S.year = t.value; return render(); }
   if (b && t.id === 'f-lieu') return patch(b.id, { lieu: t.value }, 'Rangé à ' + t.value);
   if (b && t.id === 'f-type') return patch(b.id, { type: t.value });
@@ -1960,6 +2284,7 @@ document.addEventListener('submit', e => {
   e.preventDefault();
   if (e.target.id === 'aform') { addS.q = $('#a-q').value; runAddSearch(); }
   if (e.target.id === 'cform') { covS.q = $('#c-q').value; runCoverSearch(); }
+  if (e.target.id === 'goalform') { const n = parseInt($('#goal-n').value, 10); if (n > 0) goalSet(n); }
   if (e.target.id === 'tgform') { const n = $('#tg-new').value.trim().replace(/[,;]/g, ' ').replace(/\s+/g, ' '); if (n) openPick({ name: n, orig: allTags(S.books).some(x => norm(x.t) === norm(n)) ? n : null }); }
   if (e.target.id === 'ftform') { const n = $('#ft-new').value.trim().replace(/[,;]/g, ' ').replace(/\s+/g, ' '), id = $('#ftp').dataset.id; if (n) { const ex = allTags(S.books).find(x => norm(x.t) === norm(n)); ficheTagToggle(id, ex ? ex.t : n, true); } }
 });
@@ -1967,11 +2292,13 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 /* ================= Démarrage ================= */
 const c = readConnect(location.hash);
-if (c) { history.replaceState(null, '', location.pathname); S.cfg = c; store.set('cfg', c); S.books = []; }
+if (c && c.guest && S.cfg && !S.cfg.guest) { history.replaceState(null, '', location.pathname); setTimeout(() => toast('C\'est ton lien visiteur : ouvre-le dans une fenêtre privée pour voir ce que voit ton invité.'), 800); }
+else if (c) { history.replaceState(null, '', location.pathname); S.cfg = c; store.set('cfg', c); S.books = []; }
+S.guest = !!(S.cfg && S.cfg.guest); document.body.classList.toggle('guest', S.guest);
 render();
 if (S.cfg) refresh();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 if (window.Scan) Scan.back = goBack;
 if (window.Isbn) Isbn.back = goBack;
-window.__bib = { S, VERSION, covState, findCovers, scoreCand, dedOf, noteObj, vitrine, tagsOf, parseAchat, fmtAchat, records, suggestions };
+window.__bib = { S, VERSION, covState, findCovers, scoreCand, dedOf, noteObj, vitrine, tagsOf, parseAchat, fmtAchat, records, suggestions, parseImport, starsOf, pileList, notePending };
 })();
